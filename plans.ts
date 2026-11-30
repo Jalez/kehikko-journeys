@@ -1,8 +1,10 @@
-import { PLAN_FILE, moduleFile, planOfJourney, plansIn } from 'kehikot-module-protocol'
+import { PLAN_FILE, moduleFile, planOfJourney, plansIn, type Plan } from 'kehikot-module-protocol'
 import { writePlan } from 'kehikot-module-protocol/serve'
 import { existsSync, readFileSync } from 'node:fs'
 
 import { ID } from './manifest.ts'
+import { outcomesOf } from './src/doneWhen.ts'
+import { stepPart } from './src/part.ts'
 
 /**
  * Publishing a journey's steps as the protocol's PLAN (2.21.0).
@@ -43,6 +45,30 @@ export function publishedEpics(projectPath: string | null | undefined): Set<stri
 }
 
 /**
+ * The protocol's plan of a record, with each step's outcomes (`doneWhen`, protocol 2.116.0) on it:
+ * `planOfJourney` reads a record from before there were any. The ids are told apart the way it tells
+ * them apart, so an outcome is on the step it was written on. A step that keeps none has no list, and
+ * the plan is then exactly what it was.
+ */
+export function publishedPlan(record: unknown): Plan | null {
+  const plan = planOfJourney(record)
+  const raw = (record as { steps?: unknown } | null)?.steps
+  if (plan === null || !Array.isArray(raw)) return plan
+  const steps = raw.filter((one): one is Record<string, unknown> => !!one && typeof one === 'object' && !Array.isArray(one))
+  const taken = new Set<string>()
+  for (const [i, step] of steps.entries()) {
+    const wanted = stepPart(step) ?? `step-${i + 1}`
+    let id = wanted
+    for (let n = 2; taken.has(id); n += 1) id = `${wanted.slice(0, 76)}-${n}`
+    taken.add(id)
+    const outcomes = outcomesOf(step)
+    const planned = outcomes.length ? plan.steps.find((one) => one.id === id) : undefined
+    if (planned) planned.doneWhen = outcomes
+  }
+  return plan
+}
+
+/**
  * Publish one journey's plan. Null when it was published (or there was nothing
  * to publish), else the sentence for the caller to say. A journey whose steps
  * are elsewhere takes its epic out of the file, so a plan from before it was
@@ -50,7 +76,7 @@ export function publishedEpics(projectPath: string | null | undefined): Set<stri
  */
 export function publishPlan(projectPath: string | null | undefined, slug: string, record: unknown): string | null {
   try {
-    writePlan(projectPath, ID, slug, planOfJourney(record))
+    writePlan(projectPath, ID, slug, publishedPlan(record))
     return null
   } catch (error) {
     return `Its steps could not be published for other modules (${error instanceof Error ? error.message : String(error)}).`

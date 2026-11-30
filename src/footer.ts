@@ -121,11 +121,38 @@ export function footerPressed(item: string, state: Pick<FooterState, 'picked'>):
   return 'clear'
 }
 
+/** The Run item for the picked step: which one, why none can be started now, and whether one is being asked for. */
+export interface StartItem {
+  position: number | null
+  why: string | null
+  busy: boolean
+}
+
+/**
+ * Start on the picked step, in the header's Run menu. A person's press and nobody else's: it names the
+ * MCP tool that does the same, so the host sends an agent there instead of pressing for it.
+ */
+function startItem(start: StartItem): HeaderItemInput {
+  return {
+    kind: 'run',
+    id: START_ITEM,
+    label: start.position === null ? 'Start the picked step' : `Start step ${start.position}`,
+    icon: 'play',
+    tool: 'start_step',
+    state: start.busy ? 'busy' : 'idle',
+    disabled: start.why,
+  }
+}
+export const START_ITEM = 'start'
+
 /**
  * The header: "Pick every step", on when every reference the steps in front carry is picked.
- * Nothing when those steps carry none: a toggle that can only refuse is not worth a menu row.
+ * Nothing when those steps carry none: a toggle that can only refuse is not worth a menu row. Then Start,
+ * where the host can have a step started (`start` given).
  */
-export function headerItems(state: { named: number; all: boolean }): HeaderItemInput[] {
-  if (state.named === 0) return []
-  return [{ kind: 'toggle', id: 'pick-all', label: 'Pick every step', checked: state.all, agents: true }]
+export function headerItems(state: { named: number; all: boolean; start?: StartItem | null }): HeaderItemInput[] {
+  return [
+    ...(state.named === 0 ? [] : [{ kind: 'toggle' as const, id: 'pick-all', label: 'Pick every step', checked: state.all, agents: true }]),
+    ...(state.start ? [startItem(state.start)] : []),
+  ]
 }

@@ -1,5 +1,6 @@
 import type { TrackerMissing, TrackerRow, TrackerSource } from 'kehikot-module-protocol'
 
+import type { AskedToStart } from './asked.ts'
 import type { Gate, RefRole } from './gates.ts'
 import type { Also } from './shared.ts'
 
@@ -34,6 +35,8 @@ export interface Step {
   blockedBy?: string[]
   /** What a ref is to this step, where it does not deliver it: prior art, or related. */
   roles?: Record<string, Exclude<RefRole, 'delivers'>>
+  /** What it is done by, as the record has it; read with `outcomesOf` (`doneWhen.ts`). */
+  doneWhen?: unknown
 }
 
 /**
@@ -86,6 +89,10 @@ export interface JourneyView {
   /** Decision issues no commit will close, answered by these changes instead. Read as `done` once they merge. */
   settledBy?: Record<string, string[]>
   plan: 'stored' | 'elsewhere' | 'none'
+  /** What the whole of it makes true, in a sentence. */
+  goal?: string
+  /** When a step was last asked to be started, by step id (`asked.ts`); absent when none was. */
+  starts?: Record<string, AskedToStart>
 }
 
 /** One row of `/api/journeys`: enough for a picker and nothing more. */

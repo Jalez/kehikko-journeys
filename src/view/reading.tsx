@@ -44,6 +44,8 @@ export interface Reading {
   pointed?: { step: number; say: string; slug: string } | null
   /** Hands a web address to the canvas (`address.open`); absent when the host does not answer it. */
   openAddress?: OpenAddress | null
+  /** Whether a step can be started from here: absent draws no Start at all. `busy` is the step being asked about, by position. */
+  starting?: { can: boolean; busy: number | null }
 }
 
 const ReadingContext = createContext<Reading>({ live: null, journey: null })

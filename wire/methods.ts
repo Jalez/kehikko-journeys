@@ -119,6 +119,13 @@ export const REPORT_CHANGE = required('saying this app’s own material changed'
 export const SET_PARTS = required('asking a host to edit an epic’s list of parts', ['parts.set'])
 
 /**
+ * Ask the host to call another module's service for this one (protocol 2.116.0): here, to have an agent
+ * started on a step. From a person's press and from nothing else, and the host asks the person before
+ * anything is sent. A host from before that does not answer it, and its greeting says so.
+ */
+export const CALL_SERVICE = required('having another module’s service called through the host', ['services.call'])
+
+/**
  * The reference a host walks this app to when it means "the place where this
  * epic is divided into parts".
  *

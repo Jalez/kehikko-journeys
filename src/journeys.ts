@@ -1,5 +1,6 @@
 import { flushSync } from 'react-dom'
 import {
+  AGENT_TASKS,
   LIMITS,
   TRACKER_REFRESH_WITHIN_MS,
   contentStamp,
@@ -7,6 +8,7 @@ import {
   navigationResult,
   partsSetResult,
   readTrackerRef,
+  serviceCalled,
   trackerReadingResult,
   trackerRefreshResult,
   type Disposition,
@@ -23,11 +25,15 @@ import { scopeOf } from 'kehikot-module-protocol'
 import { HIDE_GROUP, countFacets, hiddenIn, offer, type Facet } from 'kehikot-module-protocol/facets'
 
 import { ID } from '../manifest.ts'
-import { GET_EPIC, GET_TRACKER, PARTS_REF, REFRESH_TRACKER, REPORT_CHANGE, SET_PARTS } from '../wire/methods.ts'
+import { GET_EPIC, GET_TRACKER, PARTS_REF, REFRESH_TRACKER, CALL_SERVICE, REPORT_CHANGE, SET_PARTS } from '../wire/methods.ts'
 import type { Brief, JourneyView, Live, Target } from './kinds.ts'
 import { cardsUnder, facetsOfRef, heldOver, readingOf, refsOf, unreadLinks, type Around } from './live/lookup.ts'
 import { shownSteps, stepInFocus } from './focus.ts'
-import { BUSY_SAID, failedSaid, footerItems, footerPressed, headerItems, type FooterState } from './footer.ts'
+import { BUSY_SAID, START_ITEM, failedSaid, footerItems, footerPressed, headerItems, type FooterState } from './footer.ts'
+import type { AskedCame } from './asked.ts'
+import { briefOf } from './brief.ts'
+import type { OutcomeChange } from './doneWhen.ts'
+import { delivering } from './gates.ts'
 import { issueDone, nextOf } from './live/status.ts'
 import { doneOf } from './tree.ts'
 import { pickedState } from './refs.ts'
@@ -281,6 +287,10 @@ export interface State {
    * nor the picking presses; with any other host it draws them as before.
    */
   footed: boolean
+  /** The step the host is being asked to have started, as its key (`startKey`), until it answers. */
+  starting: string | null
+  /** What the last Start was answered with, and which step it was on: said whole on that step, since a footer clips it. */
+  startSaid: { key: string; text: string } | null
 }
 
 let state: State = {
@@ -319,6 +329,8 @@ let state: State = {
   scope: 'epic',
   everything: null,
   footed: false,
+  starting: null,
+  startSaid: null,
 }
 
 const listeners = new Set<() => void>()
@@ -372,7 +384,10 @@ export function say(what: string): void {
 export function setEditing(which: number): void {
   /* Closing an editor, or opening another step's over it, leaves the words that were in it — as it
      always has. Their held copy goes with them: that is a person throwing them away on purpose. */
-  if (state.editing >= 0) hold(targetOf(state.editing), null)
+  if (state.editing >= 0) {
+    hold(targetOf(state.editing), null)
+    hold(doneTarget(state.editing), null)
+  }
   /* Opening a step, or closing one, is the person's hand on the page. */
   set({ editing: state.editing === which ? -1 : which, ...(state.pointed ? { pointed: null } : {}) })
 }
@@ -388,8 +403,14 @@ export function targetOf(index: number): string {
   return id === null ? `step:${index}` : `step@${id}`
 }
 
+/** Where the words typed into a step's Done when boxes are held, beside `targetOf`. */
+export function doneTarget(index: number): string {
+  return `done:${targetOf(index)}`
+}
+
 /** The position of the step a held target was aimed at, or -1: it is gone. */
-function aimOf(target: string, journey: JourneyView): number {
+function aimOf(aimed: string, journey: JourneyView): number {
+  const target = aimed.startsWith('done:') ? aimed.slice('done:'.length) : aimed
   if (target.startsWith('step@')) {
     const id = target.slice('step@'.length)
     return journey.steps.findIndex((step) => stepPart(step) === id)
@@ -482,7 +503,7 @@ export function reopenHeld(): void {
     else if (target.startsWith('add@')) {
       const id = target.slice('add@'.length)
       if (stepless(journey).some((part) => part.id === id)) setAdding(true, id)
-    } else if (target.startsWith('step')) {
+    } else if (target.startsWith('step') || target.startsWith('done:')) {
       const at = aimOf(target, journey)
       if (state.editing < 0 && at >= 0) set({ editing: at })
     }
@@ -500,7 +521,7 @@ export function heldStrays(): { target: string; draft: Draft }[] {
   if (!journey) return []
   return heldHere()
     .filter(([target]) =>
-      target.startsWith('step')
+      target.startsWith('step') || target.startsWith('done:')
         ? aimOf(target, journey) < 0
         : target.startsWith('add@')
           ? !stepless(journey).some((part) => part.id === target.slice('add@'.length))
@@ -1203,30 +1224,170 @@ async function movingStep(index: number, by: -1 | 1): Promise<void> {
 export const ON_THE_PAGE = 'a person, on the Journeys page'
 
 /** Mark one gate done (recorded as `ON_THE_PAGE`, now) or open again. */
-export function setGateState(id: string, to: 'open' | 'done'): Promise<void> {
+export function setGateState(id: string, to: 'open' | 'done'): Promise<boolean> {
   return whileWriting(() => writingGate('/api/gate', { gate: id, state: to, ...(to === 'done' ? { by: ON_THE_PAGE } : {}) }))
 }
 
 /** The note chip `note` on the step at a zero-based position, made a work gate that holds that step. */
-export function makeGateOfNote(index: number, note: string): Promise<void> {
+export function makeGateOfNote(index: number, note: string): Promise<boolean> {
   const step = state.journey?.steps[index]
-  if (!step) return Promise.resolve()
+  if (!step) return Promise.resolve(false)
   const id = stepPart(step)
   return whileWriting(() => writingGate('/api/gate/from-note', { ...(id ? { step: id } : { position: index + 1 }), note }))
 }
 
-async function writingGate(path: string, body: Record<string, unknown>): Promise<void> {
+/** One change to what a step is done by (`doneWhen.ts`), from a press or a box on the page. True when it was kept. */
+export function changeDoneWhen(index: number, change: OutcomeChange): Promise<boolean> {
+  const step = state.journey?.steps[index]
+  if (!step) return Promise.resolve(false)
+  const id = stepPart(step)
+  return whileWriting(() => writingGate('/api/step/done-when', { ...(id ? { step: id } : { position: index + 1 }), change }))
+}
+
+async function writingGate(path: string, body: Record<string, unknown>): Promise<boolean> {
   const being = state.journey
-  if (!being) return
+  if (!being) return false
   const out = await post<Wrote>(path, { slug: being.slug, ...body })
   if (!out.ok || !out.journey) {
     say(out.error ?? 'that was not kept')
-    return
+    return false
   }
   report(being.slug)
-  if (state.journey !== being) return
+  if (state.journey !== being) return true
   set({ journey: out.journey, said: out.said ?? 'kept' })
   void fill()
+  return true
+}
+
+/* ------------------------------------------------------------------ *
+ * Start on a step
+ *
+ * The host is asked to have an agent started (`services.call`, `agent.tasks.start`) with a title and a
+ * brief built from the plan (`brief.ts`), and nothing else: which agent, the folder, the place and
+ * whether at all are the host's and the person's.
+ *
+ * ## Only ever from a press
+ *
+ * `startStep` is reached from the Start on a step and from the header's Run item, and from nowhere else:
+ * not from a render, a context, a walk or an agent's pointer. The host reads whether the press was fresh
+ * as the request ARRIVES, so the request is posted in the press itself, before anything is awaited. A
+ * request sent later, or for nobody's press, is declined there.
+ *
+ * ## `asked` is the whole answer
+ *
+ * The host's dialog opens and the person decides in it; what they choose is not sent here. So the page
+ * says that it was asked, and keeps that (`/api/step/asked`), and says nothing of whether anything runs.
+ * ------------------------------------------------------------------ */
+
+/** Said once, above the steps, where the host in front of this page starts nothing for a module. */
+export const START_TOO_OLD = 'A step cannot be started from here: this Kehikot is too old to start an agent for a module. Update Kehikot to use Start.'
+
+/** Whether this host answers the call: its greeting says so. Never guessed. */
+export function canStart(standing: HostStanding = host.get()): boolean {
+  return standing.where === 'hosted' && standing.answers?.includes(CALL_SERVICE) === true
+}
+
+/** Why no step can be started from this page, when that is worth a sentence; null when it can, or when there is nothing to start. */
+export function startWhy(standing: HostStanding = host.get()): string | null {
+  return standing.where === 'hosted' && !canStart(standing) ? START_TOO_OLD : null
+}
+
+const startKey = (journey: JourneyView, index: number): string => {
+  const step = journey.steps[index]
+  return `${journey.slug}|${(step && stepPart(step)) ?? `#${index + 1}`}`
+}
+
+/** Which step, by position, is being asked about now; null for none of this journey's. */
+export function startingStep(): number | null {
+  const journey = state.journey
+  if (!journey || state.starting === null) return null
+  const at = journey.steps.findIndex((_, i) => startKey(journey, i) === state.starting)
+  return at < 0 ? null : at + 1
+}
+
+/** What the last Start on the step at a zero-based position was answered with, or null. */
+export function startAnswer(index: number): string | null {
+  const journey = state.journey
+  return journey && state.startSaid?.key === startKey(journey, index) ? state.startSaid.text : null
+}
+
+/** The one step that is picked: every reference it carries is on the canvas, or it is the one step of the picked parts. */
+function pickedStep(): { index: number } | { why: string } {
+  const journey = state.journey
+  if (!journey || journey.plan !== 'stored') return { why: 'No journey with steps is open.' }
+  const shown = shownSteps(state.parts, journey.steps, state.editing)
+  const picked = shown.filter(({ step }) => {
+    const carries = cardsUnder(state.live, delivering(step)).map((card) => card.ref)
+    return carries.length > 0 && pickedState(state.selection, carries) === 'all'
+  })
+  if (picked.length === 1) return { index: picked[0]!.index }
+  if (picked.length > 1) return { why: `${picked.length} steps are picked. Pick one, or press Start on the step.` }
+  if (state.parts.some((part) => part.picked) && shown.length === 1) return { index: shown[0]!.index }
+  return { why: 'No step is picked. Tick one, or press Start on the step.' }
+}
+
+/**
+ * The person pressed Start on the step at a zero-based position. The request is out before this
+ * returns. Answers why nothing was asked, or undefined: it was.
+ */
+export function startStep(index: number): string | undefined {
+  const being = state.journey
+  const step = being?.steps[index]
+  const no = (why: string): string => {
+    set({ said: why, startSaid: being && step ? { key: startKey(being, index), text: why } : null })
+    return why
+  }
+  if (!being || !step || being.plan !== 'stored') return no('That step is no longer here, so nothing was asked.')
+  if (!canStart()) return no(startWhy() ?? 'Nothing is framing this page, so there is no agent to start here.')
+  /* The host files what is started under the epic IT stands on. */
+  if (state.scope === 'project' || state.epic !== being.slug) return no(`Open the epic ${being.slug} first: what is started is kept under the epic that is open.`)
+  if (state.starting !== null) return no('Nothing more was asked: a step is being asked for already.')
+  const built = briefOf(being, index)
+  if (!built) return no('There is nothing to say of that step, so nothing was asked.')
+  const asking = host.request(CALL_SERVICE, { service: AGENT_TASKS, op: 'start', body: { title: built.title, brief: built.brief } })
+  set({ starting: startKey(being, index), said: '', startSaid: null })
+  void startAsked(asking, being, index, built.cut)
+  return undefined
+}
+
+async function startAsked(asking: Promise<unknown>, being: JourneyView, index: number, cut: readonly string[]): Promise<void> {
+  const step = being.steps[index]!
+  const what = `step ${index + 1}, “${step.title}”`
+  const short = cut.length ? ` What it would be told is cut to fit: ${cut.join(', ')} ${cut.length === 1 ? 'is' : 'are'} not whole.` : ''
+  let said = ''
+  let came: AskedCame | null = null
+  try {
+    const answer = serviceCalled(AGENT_TASKS, 'start', await asking)
+    if (answer.outcome === 'asked') {
+      came = 'dialog'
+      said = `Asked to start ${what}. Kehikot shows all it would be told, and the choice there is yours; it is not told to Journeys.${short}`
+    } else if (answer.outcome === 'declined') said = `${what[0]!.toUpperCase()}${what.slice(1)} was not started: ${answer.why}`
+    else if (answer.outcome === 'unavailable') said = `${what[0]!.toUpperCase()}${what.slice(1)} could not be started: ${answer.why}`
+    else {
+      /* Not how a host answers a page, and read for what it says all the same. */
+      const { outcome, why } = (answer.answer ?? {}) as { outcome?: string; why?: string }
+      came = outcome === 'started' ? 'accepted' : null
+      said = outcome === 'started' ? `An agent took ${what}.${short}` : `${what[0]!.toUpperCase()}${what.slice(1)} was not started: ${why || 'the agent gave no reason.'}`
+    }
+  } catch (error) {
+    if (error instanceof HostRefused && error.refusal.reason === 'silent') {
+      came = 'unknown'
+      said = `Kehikot did not answer in time, so it is not known whether ${what} was asked for.`
+    } else if (error instanceof HostRefused && error.refusal.reason === 'unknown-method') said = START_TOO_OLD
+    else said = `${what[0]!.toUpperCase()}${what.slice(1)} was not started: ${error instanceof HostRefused ? error.refusal.error : (error as Error).message}`
+  }
+  set({ starting: null })
+  const id = stepPart(step)
+  let journey: JourneyView | undefined
+  if (came !== null && id) {
+    const kept = await post<Wrote>('/api/step/asked', { slug: being.slug, step: id, came })
+    if (kept.ok && kept.journey) {
+      journey = kept.journey
+      report(being.slug)
+    } else said += ` ${kept.error ?? 'That it was asked for could not be kept here.'}`
+  }
+  if (state.journey?.slug !== being.slug) return
+  set({ said, startSaid: { key: startKey(being, index), text: said }, ...(journey && state.journey === being ? { journey } : {}) })
 }
 
 /**
@@ -1814,13 +1975,21 @@ function rows(): void {
     return
   }
   const named = namedInFront()
-  const header = headerItems({ named: named.length, all: pickedState(state.selection, named) === 'all' })
+  const header = headerItems({ named: named.length, all: pickedState(state.selection, named) === 'all', start: startRow() })
   const footer = footerItems(footState())
   const key = JSON.stringify([header, footer])
   if (key === rowsSaid) return
   rowsSaid = key
   host.header(header)
   host.footer(footer)
+}
+
+/** The header's Start, or null where no step can be started: a host that cannot, or no steps in front. */
+function startRow(): { position: number | null; why: string | null; busy: boolean } | null {
+  const journey = state.journey
+  if (!canStart() || !journey || journey.plan !== 'stored' || state.scope === 'project' || !journey.steps.length) return null
+  const picked = pickedStep()
+  return { position: 'index' in picked ? picked.index + 1 : null, why: 'why' in picked ? picked.why : null, busy: state.starting !== null }
 }
 
 /** A press in the host's header or footer: done, or the sentence saying why not. */
@@ -1830,6 +1999,10 @@ function rowPressed(press: { item: string; value?: unknown; place?: 'footer' | '
     if (asked !== 'clear') return asked
     clearPick()
     return undefined
+  }
+  if (press.item === START_ITEM) {
+    const picked = pickedStep()
+    return 'why' in picked ? picked.why : startStep(picked.index)
   }
   if (press.item !== 'pick-all') return 'This module has no such item.'
   const named = namedInFront()
