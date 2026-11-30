@@ -26,6 +26,8 @@ export const HELP = {
         'Pick every step, in the View menu, picks every step’s references at once.',
         'Press an issue or change to open it in a page viewer beside it, when the kehikko has one.',
         'On a closed issue’s card, say why it closed: done, won’t do, duplicate of, or superseded by.',
+        'Press Start on a step to have an agent begin it: Kehikot shows everything it would be told, and asks first.',
+        'Keep a Done when list on a step and tick its outcomes. A tick completes nothing by itself.',
       ],
     },
     {
@@ -33,6 +35,7 @@ export const HELP = {
       points: [
         'Write a journey’s steps (set_step, patch_step, patch_steps, move_step, remove_step), what blocks what (set_dependency), gates (set_gate, remove_gate) and its prose (set_journey).',
         'Read journeys (list_journeys, get_journey) and name the first step free to start (next_step).',
+        'Ask Kehikot to start a step (start_step), only within the limits you set in Kehikot’s settings.',
         'Bring the page to the step under discussion with focus_step, with one line beside it. Scrolling or picking takes the page back.',
       ],
     },
@@ -371,6 +374,11 @@ export const MANIFEST: Manifest = manifestSchema.parse({
       /* Which module runs work per issue (`work.status`, protocol 2.81.0): the server finds it through
          the host and asks it for each step's stage (`work.ts`), never naming it. */
       'services:read',
+      /* Start on a step (protocol 2.116.0): the host is asked to have an agent started, from a person's
+         press on the page, whose dialog the host shows every time, or for the conversation that called
+         `start_step` at the MCP door. Never which agent, where, or how many: those are the host's. A host
+         from before 2.116.0 does not frame a module that declares this, so it is released after the app. */
+      'services:call',
     ],
     storage: true,
     /*

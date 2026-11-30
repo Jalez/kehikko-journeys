@@ -331,7 +331,7 @@ export function projectOf(projectPath: string | null | undefined): string | null
 }
 
 /** The fence: a sentence if `child` is not really under `root`, null if it is. */
-function escapes(root: string, child: string): string | null {
+export function escapes(root: string, child: string): string | null {
   let real: string
   try {
     real = realpathSync(child)

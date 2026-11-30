@@ -10,10 +10,12 @@ import { cn } from '@/lib/utils.ts'
 import { cardsUnder, facetsOfRef, stateOf, standing, toneOf, type Standing, type Tone } from '../live/lookup.ts'
 import { named } from '../../parts.ts'
 import { delivering } from '../gates.ts'
-import { inPart, makeGateOfNote, nameOfPart, pick, setEditing, setFolds, targetOf, toggleFold } from '../journeys.ts'
+import { ASKED_ABOUT, askedSaid } from '../asked.ts'
+import { inPart, makeGateOfNote, nameOfPart, pick, setEditing, setFolds, startAnswer, startStep, targetOf, toggleFold } from '../journeys.ts'
 import type { Live, Step } from '../kinds.ts'
 import { pickedState } from '../refs.ts'
 import { Card } from './card.tsx'
+import { DoneWhen } from './doneWhen.tsx'
 import { Editor } from './editor.tsx'
 import { OtherRefs, StepGates } from './gates.tsx'
 import { Prose } from './prose.tsx'
@@ -67,6 +69,33 @@ export function StepPlace({ index }: { index: number }) {
         </span>
       ))}
     </p>
+  )
+}
+
+/**
+ * That this step was asked to be started, and what the last Start here was answered with. What was done
+ * and said, as text with a shape before it; never whether anything runs, which this module does not know.
+ */
+export function StepStart({ index }: { index: number }) {
+  const { journey } = useReading()
+  const id = stepPart(journey?.steps[index])
+  const asked = id && journey?.starts && Object.hasOwn(journey.starts, id) ? journey.starts[id]! : null
+  const answer = startAnswer(index)
+  if (!asked && !answer) return null
+  return (
+    <div className="mt-1 text-xs text-muted-foreground @min-[26rem]/container:ml-[2.1rem]">
+      {asked && (
+        <p data-asked={asked.came} title={ASKED_ABOUT[asked.came]}>
+          <span aria-hidden="true">▷ </span>
+          {askedSaid(asked)}
+        </p>
+      )}
+      {answer && (
+        <p data-start-said className="[overflow-wrap:anywhere]">
+          {answer}
+        </p>
+      )}
+    </div>
   )
 }
 
@@ -294,6 +323,23 @@ export function StepBlock({
             {where.undecided.length} to decide
           </Badge>
         )}
+        {/* Start: asks the host, in this press, to have an agent begin this step. Drawn only where the
+            host in front of the page can; why not is said once above the steps. */}
+        {reading.starting?.can && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="container"
+            data-start={index + 1}
+            className="text-muted-foreground"
+            aria-disabled={reading.starting.busy !== null}
+            aria-label={`Start step ${index + 1}`}
+            title="Have an agent begin this step. Kehikot shows everything it would be told, and asks you before anything starts."
+            onClick={() => void startStep(index)}
+          >
+            {reading.starting.busy === index + 1 ? 'asking…' : 'Start'}
+          </Button>
+        )}
         {/* Editing is this app's, not the host's: the steps are here. It is
             offered whenever the plan is stored, framed or not. */}
         <Button
@@ -309,6 +355,7 @@ export function StepBlock({
       </div>
 
       <StepPlace index={index} />
+      <StepStart index={index} />
       <StepGates step={step} />
 
       {editing ? (
@@ -337,6 +384,8 @@ export function StepBlock({
           </p>
         )
       )}
+
+      <DoneWhen key={targetOf(index)} step={step} index={index} editing={editing} />
 
       {/* Set-aside work is said in words, because it changes what "done" above
           means: these closed without being delivered, and they neither settle

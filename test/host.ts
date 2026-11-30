@@ -1,5 +1,6 @@
 import { MESSAGE, PROTOCOL } from 'kehikot-module-protocol'
 
+import { changeIn, changeOutcome } from '../src/doneWhen.ts'
 import { mirrored, withPart, withStep, withStepMoved, withoutStep, type Divided } from '../parts.ts'
 
 /**
@@ -81,6 +82,8 @@ export const store = {
   begun: [] as Record<string, unknown>[],
   /** Every write of a step or of the steps, as the page sent it. */
   arranged: [] as { path: string; body: Record<string, unknown> }[],
+  /** Every `POST /api/step/asked` (a Start that was put to the host), as the page sent it. */
+  askedToStart: [] as Record<string, unknown>[],
   reset: () => {
     store.journey = JOURNEY
     store.listed = true
@@ -88,6 +91,7 @@ export const store = {
     store.fail = null
     store.begun = []
     store.arranged = []
+    store.askedToStart = []
     store.workAsked = []
     store.work = null
     held = null
@@ -136,6 +140,20 @@ function stubStore() {
         store.journey = withoutStep(base, at) as unknown as typeof JOURNEY
         said = 'Removed the step, and its part with it.'
       }
+    } else if (url.includes('/api/step/asked')) {
+      const body = JSON.parse(String(init?.body)) as { step: string; came: string }
+      store.askedToStart.push(body)
+      store.journey = { ...store.journey, starts: { [body.step]: { at: new Date().toISOString(), by: 'person', came: body.came } } } as unknown as typeof JOURNEY
+      said = ''
+    } else if (url.includes('/api/step/done-when')) {
+      const body = JSON.parse(String(init?.body)) as { position?: number; step?: string; change: unknown }
+      store.arranged.push({ path: '/api/step/done-when', body })
+      const steps = store.journey.steps as { part?: string }[]
+      const at = body.step ? steps.findIndex((step) => step.part === body.step) : (body.position ?? 0) - 1
+      const out = changeOutcome(steps[at] ?? {}, changeIn(body.change)!)
+      if (out.ok) store.journey = { ...store.journey, steps: steps.map((one, i) => (i === at ? out.step : one)) } as unknown as typeof JOURNEY
+      else refusal = out.error
+      said = out.ok ? out.said : ''
     } else if (url.includes('/api/step/move')) {
       const body = JSON.parse(String(init?.body)) as { position?: number; step?: string; to: number }
       store.arranged.push({ path: '/api/step/move', body })
@@ -219,7 +237,7 @@ type Request = { type: string; id: string; method: string; params: Record<string
  * the question for the case to answer (`answer`, `refuse`), as a host that
  * keeps the epic's list of parts would.
  */
-export function stubHost(how: { parts?: 'older' | 'asked' } = {}) {
+export function stubHost(how: { parts?: 'older' | 'asked'; answers?: readonly string[] } = {}) {
   const said: Record<string, unknown>[] = []
   const source = {
     postMessage: (message: Record<string, unknown>) => {
@@ -266,6 +284,19 @@ export function stubHost(how: { parts?: 'older' | 'asked' } = {}) {
         session: 's',
         context: context(selection, 'probe', more),
         state: null,
+        /* What this host says it answers (`answers`); a case that says nothing is a host that says nothing. */
+        ...(how.answers ? { answers: how.answers } : {}),
+      }),
+    /** The same from a host that draws the page's header and footer (protocol 2.38.0). */
+    greetFooted: (selection: string[] = [], more: Record<string, unknown> = {}) =>
+      post({
+        type: MESSAGE.HELLO,
+        protocol: PROTOCOL,
+        session: 's',
+        footer: true,
+        context: context(selection, 'probe', more),
+        state: null,
+        ...(how.answers ? { answers: how.answers } : {}),
       }),
     context: (selection: string[], epic = 'probe', more: Record<string, unknown> = {}) =>
       post({ type: MESSAGE.CONTEXT, protocol: PROTOCOL, ...context(selection, epic, more) }),

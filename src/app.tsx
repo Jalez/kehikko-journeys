@@ -9,6 +9,7 @@ import { NOUN, anchorOf, indexed, type Shown } from './focus.ts'
 import {
   addTarget,
   addressOpener,
+  canStart,
   begin,
   clearPick,
   getSnapshot,
@@ -21,6 +22,8 @@ import {
   sayDrawn,
   sayLoading,
   setAdding,
+  startWhy,
+  startingStep,
   stepless,
   subscribe,
 } from './journeys.ts'
@@ -148,6 +151,7 @@ export function App() {
         unfolded: state.unfolded,
         pointed: state.pointed,
         openAddress: addressOpener(),
+        starting: { can: canStart(), busy: startingStep() },
       }}
     >
       <div data-kehikot-page className="mx-auto w-full max-w-[44rem] px-3 pt-3 pb-12 @min-[26rem]/container:px-4 @min-[26rem]/container:pt-4">
@@ -466,6 +470,12 @@ function Journey({
           </span>
         )}
       </Rubric>
+      {/* Once, and not on every step: why there is no Start. Nothing is said where nothing frames the page. */}
+      {journey.plan === 'stored' && startWhy() && (
+        <p data-start-why className="mb-2 text-[0.8rem] text-muted-foreground">
+          {startWhy()}
+        </p>
+      )}
       {/* Footed, "pick every step" is the header's toggle and Clear stands beside the count of picks in the footer. */}
       {framed && !footed && journey.plan === 'stored' && shown.length > 0 && (
         <Picking shown={shown} live={live} selection={selection} />

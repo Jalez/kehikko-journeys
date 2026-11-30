@@ -189,7 +189,10 @@ export function gatesHolding(
 ): Gate[] {
   const byId = new Map(nodes.map((one) => [one.id, one]))
   const ids = [...node.gates, ...viaRefs(node)]
-  for (let up = node.under; up; up = byId.get(up)?.under ?? null) {
+  /* A file written by hand can hold a circle; each objective is asked once. */
+  const seen = new Set<string>()
+  for (let up = node.under; up && !seen.has(up); up = byId.get(up)?.under ?? null) {
+    seen.add(up)
     const above = byId.get(up)
     if (above) ids.push(...above.gates, ...viaRefs(above))
   }

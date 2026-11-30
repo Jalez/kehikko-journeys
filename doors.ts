@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 
-import { establishBuild, mintTicket, refuseTicket, sameTicket, type Reply } from 'kehikot-module-protocol/serve'
+import { callToken, establishBuild, mintTicket, placeTokenOf, refuseTicket, sameTicket, type Reply } from 'kehikot-module-protocol/serve'
 
 import { tooLong } from './limits.ts'
 import { cycleSaid, nextStep, nodeId, treeOf } from './src/tree.ts'
@@ -21,9 +21,13 @@ import {
   type Gate,
 } from './src/gates.ts'
 import { workStages } from './work.ts'
+import { askToStart, askedSteps, keepAsked } from './starts.ts'
+import { briefOf } from './src/brief.ts'
+import { ASKED_CAME, type AskedToStart } from './src/asked.ts'
+import { changeIn, changeOutcome, replaceOutcomes } from './src/doneWhen.ts'
 
 import { JOURNEYS_KEEP, listedBy, type Keeper } from './keeper.ts'
-import { PART_ID, manifestSchema, slugFrom, type Manifest } from 'kehikot-module-protocol'
+import { LIMITS, PART_ID, PLACE_TOKEN, PLACE_TOKEN_ARG, manifestSchema, slugFrom, type Manifest } from 'kehikot-module-protocol'
 import { stepPart } from './src/part.ts'
 import { ID, MANIFEST as DECLARED, VERSION } from './manifest.ts'
 import { serveFrom, skillAt, skillDeclarations } from './skills.ts'
@@ -280,6 +284,24 @@ export function writeTicketFor(projectPath: string | null | undefined): string |
  * built in response to. The browser draws the answer; it does not reach one.
  */
 function view(journey: Journey, keeper: Keeper, unsettled = false, project?: string | null) {
+  return { ...viewed(journey, keeper, unsettled, project), ...startsOf(journey, project) }
+}
+
+/** When this journey's steps were last asked to be started, by step id (`starts.ts`); absent when none was. */
+function startsOf(journey: Journey, project: string | null | undefined): { starts?: Record<string, AskedToStart> } {
+  if (project === undefined) return {}
+  const ids = new Set(journey.steps.map((step) => stepPart(step)))
+  const found = Object.entries(askedSteps(project, journey.slug)).filter(([id]) => ids.has(id))
+  return found.length ? { starts: Object.fromEntries(found) } : {}
+}
+
+/** The steps that were asked to be started, in lines an agent can read; empty when none was. What became of one is not known here. */
+function startsSaid(journey: Journey, project: string): string {
+  const lines = Object.entries(startsOf(journey, project).starts ?? {}).map(([id, one]) => `  ${id}\t${one.by === 'agent' ? 'an agent asked' : 'the person pressed Start'}, ${one.at}`)
+  return lines.length ? `ASKED TO START (that it was asked for, and when; not whether anything runs):\n${lines.join('\n')}\n\n` : ''
+}
+
+function viewed(journey: Journey, keeper: Keeper, unsettled = false, project?: string | null) {
   /* `unsettled` is whether the record ON DISK is still in the older shape of
      parts: what is handed over is already the simple reading of it, and the
      page needs the one bit to know that a host reading the file sees the older
@@ -476,7 +498,12 @@ function stepInto(
   if (!step.title) return { ok: false, error: 'a step has to say what becomes true' }
   const long = tooLong(step.body)
   if (long) return { ok: false, error: long }
-  const parsed = stepSchema.parse({ ...journey.steps[at], ...step })
+  let parsed = stepSchema.parse({ ...journey.steps[at], ...step })
+  if (given.doneWhen !== undefined) {
+    const listed = replaceOutcomes(parsed, given.doneWhen)
+    if (!listed.ok) return { ok: false, error: `${listed.error} The step was not written.` }
+    parsed = listed.step
+  }
   /* Its place in the tree. An id that names no step is refused, never kept pointing at nothing. */
   if (given.under !== undefined) {
     if (given.under === null) delete parsed.under
@@ -586,8 +613,34 @@ function stepInto(
   return { ok: true, record, said }
 }
 
+/**
+ * One change of a person's to a step's outcomes, made to the step as the file has it now: two windows
+ * ticking two outcomes are two changes, and neither takes the other back. A tick changes nothing else
+ * about the step.
+ */
+function setOutcome(
+  project: string | null,
+  slug: string,
+  where: { position?: number; id?: string },
+  asked: unknown,
+): { ok: false; error: string; status?: number } | { ok: true; journey: Journey; said: string; keeper: Keeper } {
+  const found = journeyFor(project, slug)
+  if (!found.ok) return found
+  const { journey } = found
+  const at = where.id ? stepOfPart(journey, where.id) : (where.position ?? 0) - 1
+  const step = journey.steps[at]
+  if (!step) return { ok: false, error: where.id ? notAStep(journey, where.id) : 'That step is no longer in this journey.', status: 404 }
+  const change = changeIn(asked)
+  if (!change) return { ok: false, error: 'That is not a change to what a step is done by.' }
+  const out = changeOutcome(step, change)
+  if (!out.ok) return { ok: false, error: out.error }
+  const written = writeJourney(project, { ...journey, steps: journey.steps.map((one, i) => (i === at ? out.step : one)) })
+  if (!written.ok) return { ok: false, error: written.error }
+  return { ok: true, journey: written.journey, said: (out.said + settledSaid(written) + unpublishedSaid(written)).trim(), keeper: written.keeper }
+}
+
 /** What a step's patch may name. A field left out stays as it was. */
-const PATCHABLE = ['title', 'body', 'refs', 'notes', 'part', 'under', 'phase', 'issue', 'blockedBy', 'roles'] as const
+const PATCHABLE = ['title', 'body', 'refs', 'notes', 'part', 'under', 'phase', 'issue', 'blockedBy', 'roles', 'doneWhen'] as const
 
 /** One step's change on `patch_step`: the fields it names, and nothing it left out. */
 interface StepPatch {
@@ -1502,6 +1555,8 @@ function given(bag: Record<string, unknown>): Given {
   /* Gates and roles (`src/gates.ts`): left out, they stay; [] or {} clears. */
   if (Object.hasOwn(bag, 'blockedBy') && bag.blockedBy !== undefined) out.blockedBy = list(bag.blockedBy, MAX_PART)
   if (Object.hasOwn(bag, 'roles') && bag.roles !== undefined) out.roles = rolesIn(bag.roles)
+  /* Done when (`src/doneWhen.ts`): left out, it stays; [] clears. As it was sent: what does not fit is refused, never clipped. */
+  if (Object.hasOwn(bag, 'doneWhen') && bag.doneWhen !== undefined) out.doneWhen = bag.doneWhen
   return out
 }
 
@@ -1530,6 +1585,8 @@ interface Given {
   blockedBy?: string[]
   /** `{ ref: role }` for this step's refs; a ref left out delivers it. */
   roles?: Record<string, string>
+  /** The whole list of outcomes, as a caller sent it; [] clears. */
+  doneWhen?: unknown
 }
 
 /**
@@ -1608,6 +1665,11 @@ interface ToolCall {
   (args: Record<string, unknown>): string
 }
 
+/** A tool that asks the host something, so it waits: `token` is the place token the call came with, or null. */
+interface AskingCall {
+  (args: Record<string, unknown>, token: string | null): Promise<string>
+}
+
 /**
  * What an agent can do to this store.
  *
@@ -1671,6 +1733,17 @@ interface Annotations {
   openWorldHint: false
 }
 
+/** One outcome of `doneWhen`, on `set_step` and the patches. */
+const OUTCOME_ITEM = {
+  type: 'object',
+  properties: {
+    id: { type: 'string', description: 'The outcome’s id, from `get_journey`. Leave out for a new one.' },
+    text: { type: 'string', maxLength: LIMITS.PLAN_DONE_TEXT, description: 'One line: what is true when it is done.' },
+    done: { type: 'boolean', description: 'Ticked. Left out, an outcome keeps its tick and a new one is not ticked.' },
+  },
+  required: ['text'],
+} as const
+
 /** What a step's patch takes, on `patch_step` and in each of `patch_steps`. */
 const PATCH_FIELDS = {
   step: { type: 'string', description: 'The id of the step to change, from `get_journey`' },
@@ -1688,12 +1761,17 @@ const PATCH_FIELDS = {
     additionalProperties: { type: 'string', enum: [...REF_ROLES] },
     description: 'What each ref is to this step where it does not deliver it: { "<ref>": "prior-art" | "related" }. {} makes every ref deliver it.',
   },
+  doneWhen: {
+    type: 'array',
+    items: OUTCOME_ITEM,
+    description: 'The whole list of outcomes the step is done by, in order, from `get_journey`: pass an outcome’s `id` to keep it the same one, and `done` to tick or untick it for the person. [] clears it.',
+  },
 } as const
 
 /** The fields a patch named, as the answer says them. */
 const patchedSaid = (named: string[]): string => andSaid(named.map((key) => `\`${key}\``))
 
-const TOOLS: Record<string, { description: string; schema: object; annotations: Annotations; run: ToolCall }> = {
+const TOOLS: Record<string, { description: string; schema: object; annotations: Annotations; run: ToolCall; ask?: AskingCall }> = {
   list_journeys: {
     description:
       'Every journey this project holds, with how many steps each has and how many references it names. Start ' +
@@ -1777,7 +1855,7 @@ const TOOLS: Record<string, { description: string; schema: object; annotations: 
             `projected from there by ${plan.from.projector}. The empty "steps" array below means "not here", ` +
             'not "none".\n\n'
           : ''
-      return preamble + stepsSaid(journey, keeperIn(store, slug), Object.hasOwn(store.unsettled, slug)) + phasesSaid(journey) + gatesSaid(journey) + alsoSaidFor(journey, named.project) + JSON.stringify({ ...journey, ...alsoIn(journey, named.project) }, null, 2)
+      return preamble + stepsSaid(journey, keeperIn(store, slug), Object.hasOwn(store.unsettled, slug)) + phasesSaid(journey) + gatesSaid(journey) + startsSaid(journey, named.project) + alsoSaidFor(journey, named.project) + JSON.stringify({ ...journey, ...alsoIn(journey, named.project) }, null, 2)
     },
   },
 
@@ -1922,7 +2000,7 @@ const TOOLS: Record<string, { description: string; schema: object; annotations: 
       'the step. `blockedBy` is the ids of the GATES that hold the step (`set_gate` makes one: a decision, access, work ' +
       'with no issue, a ref in another epic); a step an open gate holds is never `next_step`. `roles` says what a ref is to ' +
       'the step where it does not deliver it: { "#1850": "prior-art", "#2493": "related" } — prior art and related refs never ' +
-      'make the step done. `phase` puts the step in one of the journey’s phases (`phases` on `set_journey`), by id; an objective and a leaf can each have one, and a leaf with none of its own is in its objective’s. Left out, `under`, `phase`, `issue`, `blockedBy` and `roles` stay as they were. The answer says the step’s position and the id of its part. Writing a step does not touch the ' +
+      'make the step done. `phase` puts the step in one of the journey’s phases (`phases` on `set_journey`), by id; an objective and a leaf can each have one, and a leaf with none of its own is in its objective’s. `doneWhen` is the list of outcomes that say what the step is for; ticking one is the person’s, or yours when they ask for it, and completes nothing by itself. Left out, `under`, `phase`, `issue`, `blockedBy`, `roles` and `doneWhen` stay as they were. The answer says the step’s position and the id of its part. Writing a step does not touch the ' +
       'prose around the steps: if the journey’s `callout`, `lede`, `exists`, `open`, `missing` or `headings` ' +
       'now says something this step makes untrue — work described as open that this step records as done — ' +
       'correct it with `set_journey` in the same sitting.',
@@ -1947,6 +2025,11 @@ const TOOLS: Record<string, { description: string; schema: object; annotations: 
           type: 'object',
           additionalProperties: { type: 'string', enum: [...REF_ROLES] },
           description: 'What each ref is to this step, for refs that do not deliver it: { "<ref>": "prior-art" | "related" | "delivers" }. Every ref must be in `refs`; a ref left out delivers the step. Omit to leave the roles; {} makes every ref deliver it.',
+        },
+        doneWhen: {
+          type: 'array',
+          items: OUTCOME_ITEM,
+          description: `The whole list of outcomes the step is done by, at most ${LIMITS.PLAN_DONE}, in order. Omit to leave it; [] clears it.`,
         },
       },
       required: ['project', 'slug', 'title'],
@@ -1996,9 +2079,9 @@ const TOOLS: Record<string, { description: string; schema: object; annotations: 
     description:
       'Change only some fields of one existing step, named by `step` (the id of its part, from `get_journey`): ' +
       'what you pass is replaced, what you leave out stays as it was. Use it to file a step `under` an objective, give ' +
-      'it a `phase`, record its `issue`, its gates (`blockedBy`) or its `roles`, or correct its title, body, refs or notes ' +
+      'it a `phase`, record its `issue`, its gates (`blockedBy`), its `roles` or what it is done by (`doneWhen`), or correct its title, body, refs or notes ' +
       'without resending the rest. "" clears a string field (`body`, `under`, `phase`, `issue`; a step keeps a `title`), ' +
-      '[] clears a list (`refs`, `notes`, `blockedBy`) and {} clears `roles`. `part` files a step that is in no part ' +
+      '[] clears a list (`refs`, `notes`, `blockedBy`, `doneWhen`) and {} clears `roles`. `part` files a step that is in no part ' +
       'under a part the host lists. Refused with nothing written for everything `set_step` refuses: a phase the journey ' +
       'does not have, an `under` that names no other step or makes a step its own prerequisite, a part that is not ' +
       'listed or already has its step, a gate that does not exist. To change several steps in one write, use ' +
@@ -2275,6 +2358,69 @@ const TOOLS: Record<string, { description: string; schema: object; annotations: 
     },
   },
 
+  start_step: {
+    description:
+      'Ask Kehikot to have an agent start on one step, for the person: a new conversation, told what the plan says of ' +
+      'the step (the epic’s goal, the step’s title and body, what it needs and what waits for it, its refs, and what it ' +
+      'is done when). Which agent, in which folder, and whether at all are Kehikot’s and the person’s: they set how many ' +
+      'an agent may start, how often and how deep, and may have said never. Name the step by `step` (the id of its part, ' +
+      'from `get_journey`) or by its 1-based `position`. It is asked for YOUR conversation, so it takes this ' +
+      'conversation’s place in Kehikot: the new conversation is kept where yours is, and a step of another project is ' +
+      'declined. Ask once: the answer is Kehikot’s own words, and an answer that did not come may have been done. ' +
+      'Nothing in the journey changes; the page says the step was asked for, and when.',
+    schema: {
+      type: 'object',
+      properties: {
+        project: { type: 'string', description: 'Absolute path of the project folder' },
+        slug: { type: 'string', description: 'The journey’s slug, which is the epic’s' },
+        step: { type: 'string', description: 'The id of the step’s part, as `get_journey` prints it.' },
+        position: { type: 'integer', description: 'The step’s 1-based position, instead of `step`.' },
+        [PLACE_TOKEN_ARG]: {
+          type: 'string',
+          pattern: PLACE_TOKEN.source,
+          description: 'This conversation’s Kehikot key, only when Kehikot gave it one in words and a call without it said this conversation is not known. Never another conversation’s key.',
+        },
+      },
+      required: ['project', 'slug'],
+    },
+    annotations: { title: 'Start a step', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    run: () => 'Nothing was asked: this is asked through Kehikot, and that takes a moment this door does not wait.',
+    async ask(args, token) {
+      const named = projectArg(args.project)
+      if ('error' in named) return named.error
+      const slug = str(args.slug, MAX_SLUG)
+      if (!isSlug(slug)) return 'that is not a journey name'
+      const store = held(named.project)
+      const nothing = nothingToReadIn(store)
+      if (nothing) return nothing
+      const journey = journeyIn(store, slug)
+      if (!journey) return `no journey "${slug}" in ${named.project}`
+      const plan = planOf(journey)
+      if (plan.kind === 'elsewhere') return `${slug}'s steps are kept in ${plan.from.where}, which this app cannot read, so there is no step here to start.`
+      const id = str(args.step, MAX_PART)
+      if (!id && args.position === undefined) return 'Which step? Pass `step`, the id of its part from `get_journey`, or its 1-based `position`. Nothing was asked.'
+      const at = id ? stepOfPart(journey, id) : Number(args.position) - 1
+      if (id && at < 0) return `${notAStep(journey, id)} Nothing was asked.`
+      const step = Number.isInteger(at) ? journey.steps[at] : undefined
+      if (!step) return `${slug} has ${journey.steps.length} step${journey.steps.length === 1 ? '' : 's'}, so there is no position ${String(args.position).slice(0, 20)}. Nothing was asked.`
+      if (!token) {
+        return (
+          'Nothing was asked: Kehikot starts a step only for a conversation whose place it knows, and this call came with no place. '
+          + `A conversation Kehikot started has it on its own; one placed afterwards passes the key Kehikot gave it, as \`${PLACE_TOKEN_ARG}\`. `
+          + 'The person can press Start on the step instead.'
+        )
+      }
+      const built = briefOf(journey, at)
+      if (!built) return `There is nothing to say of step ${at + 1} of ${slug}. Nothing was asked.`
+      const said = await askToStart(
+        { project: named.project, slug, step: stepPart(step) ?? '', position: at + 1, title: step.title },
+        token,
+        { title: built.title, brief: built.brief },
+      )
+      return built.cut.length ? `${said} What it was told was cut to fit: ${andSaid(built.cut)} ${built.cut.length === 1 ? 'is' : 'are'} not whole there.` : said
+    },
+  },
+
   focus_step: {
     description:
       'Point the Journeys page at the step the conversation is on: the page brings that step’s card into view and lights it, ' +
@@ -2458,7 +2604,7 @@ function mcp(rpc: Rpc): Reply {
         'edits it at its own door, and `set_step` here files a step under a part’s id; for an older host this ' +
         'app still keeps the list, one part to a step. `get_journey` says which, and lists the ids. A journey ' +
         'can be a tree: `under` on `set_step` or `patch_step` files a step under an objective, `set_dependency` with `step` and ' +
-        '`after` orders steps, and `next_step` names the first step free to start. Its `phases` on `set_journey` ' +
+        '`after` orders steps, `next_step` names the first step free to start, and `start_step` asks Kehikot to have an agent start on one, within the limits the person set there. Its `phases` on `set_journey` ' +
         'are its labelled sections, left to right, and `phase` on `set_step` puts a step in one. The person designs one with ' +
         'the /journey skill this module offers. While you talk a person through a journey, `focus_step` brings the page to the step ' +
         'you are on, and lights it; it is read-only.',
@@ -2568,7 +2714,7 @@ export async function answer(
     return ok({ ok: true, ...(await workStages(project, refs)) })
   }
 
-  const reply = answerAt(method, path, asked, sent, ticket)
+  const reply = (await asking(method, path, asked, sent)) ?? answerAt(method, path, asked, sent, ticket)
   if (!reply || notes.length === 0) return reply
   const said = reply.body as Record<string, unknown> | null
   if (path === '/mcp' && said && typeof said === 'object') {
@@ -2578,6 +2724,18 @@ export async function answer(
     said.movedFrom = notes
   }
   return reply
+}
+
+/** A call of a tool that asks the host (`ask` in `TOOLS`), answered; null for anything else, which `answerAt` answers. */
+async function asking(method: string, path: string, query: URLSearchParams, body: Record<string, unknown> | null): Promise<Reply | null> {
+  if (path !== '/mcp' || method !== 'POST' || body?.method !== 'tools/call') return null
+  const params = (body.params ?? {}) as { name?: unknown; arguments?: unknown }
+  const name = typeof params.name === 'string' ? params.name : ''
+  const tool = Object.hasOwn(TOOLS, name) ? TOOLS[name]!.ask : undefined
+  if (!tool) return null
+  const args = params.arguments && typeof params.arguments === 'object' && !Array.isArray(params.arguments) ? (params.arguments as Record<string, unknown>) : {}
+  const text = await tool(args, callToken(placeTokenOf(query), args)).catch((error: unknown) => `That could not be asked: ${error instanceof Error ? error.message : String(error)}`)
+  return ok({ jsonrpc: '2.0', id: (body.id as number | string | undefined) ?? null, result: { content: [{ type: 'text', text }] } })
 }
 
 export function answerAt(
@@ -2714,6 +2872,25 @@ export function answerAt(
       )
       if (!out.ok) return bad(out.error)
       return ok({ ok: true, journey: view(out.journey, out.keeper, false, project), said: out.said.trim() })
+    }
+
+    /* One change to a step's outcomes (`src/doneWhen.ts`), made to the list as it is on disk now. */
+    if (path === '/api/step/done-when') {
+      const out = setOutcome(project, slug, { position: position(body.position), id: str(body.step, MAX_PART) || undefined }, body.change)
+      if (!out.ok) return bad(out.error, out.status)
+      return ok({ ok: true, journey: view(out.journey, out.keeper, false, project), said: out.said })
+    }
+
+    /* A person's press on Start was put to them by the host, or nothing is known of what came of it. */
+    if (path === '/api/step/asked') {
+      const store = held(project)
+      const journey = isSlug(slug) ? journeyIn(store, slug) : null
+      if (!journey) return bad(nothingToReadIn(store) ?? `this project does not hold a journey called "${slug}"`, 404)
+      const id = str(body.step, MAX_PART)
+      if (stepOfPart(journey, id) < 0) return bad(notAStep(journey, id), 404)
+      const unkept = keepAsked(project, slug, id, 'person', ASKED_CAME.find((one) => one === body.came) ?? 'dialog')
+      if (unkept) return bad(unkept, 409)
+      return ok({ ok: true, journey: view(journey, keeperIn(store, slug), Object.hasOwn(store.unsettled, slug), project) })
     }
 
     if (path === '/api/step/remove') {
