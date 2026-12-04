@@ -3,6 +3,7 @@ import pkg from './package.json'
 /* This module's introduction (protocol 2.57.0): slides the host shows in its introduction dialog. Also
    read as a file from the repository, so a person can watch it before the module runs or is installed. */
 import intro from './intro.json'
+import { SECTIONS } from './src/section.ts'
 
 /** "How to use" (protocol 2.52.0). Each string one line of plain text. */
 export const HELP = {
@@ -22,14 +23,15 @@ export const HELP = {
       title: 'How to use it',
       points: [
         'Design a journey with /journey in Claude Code: the steps, what waits on what, and the phases.',
-        'Tick a step to pick its issues and changes on the canvas, so the other modules narrow to what it is about. Clear in the footer unpicks them.',
-        'Pick every step, in the View menu, picks every step’s references at once.',
+        'Tick a step to pick its issues and changes on the canvas, so the other modules narrow to what it is about. Clear in the footer unpicks them, and Pick every step, in the View menu, picks every step’s references at once.',
         'Press an issue or change to open it in a page viewer beside it, when the kehikko has one.',
         'On a closed issue’s card, say why it closed: done, won’t do, duplicate of, or superseded by.',
         'Press Start on a step to have an agent begin it: Kehikot shows everything it would be told, and asks first.',
         'Keep a Done when list on a step and tick its outcomes. A tick completes nothing by itself.',
         'When a step’s conversation says it is done, your Inbox asks: Close closes it with the agent’s line, Not yet leaves it open.',
         'Under a step’s more, close it with a line or reopen it, set it aside or resume it, move it to another epic or let it stand alone (with Take back), or drop it with a line. A step that stands alone can be made an epic.',
+        'Edit kinds of work in Settings › Kinds: a name, the words a step’s conversation is told first when it starts, and a default Done when. Four ship, and nothing changes until you edit one. An epic can name its steps’ kind and words every step keeps to.',
+        'On a step’s own page in Kehikot, Journeys adds its actions at the top (Start or Open its conversation, Set aside or Resume, Close with a line or Reopen), whose turn it is when it needs you, its Done when with ticks, and its links.',
       ],
     },
     {
@@ -40,6 +42,7 @@ export const HELP = {
         'Ask Kehikot to start a step (start_step), only within the limits you set in Kehikot’s settings.',
         'Close, reopen, set aside, move out, drop a step and make an epic of a standalone one (close_step, reopen_step, set_aside, move_step_out, drop_step, make_epic). Moves and made epics show you a Take back (take_back for an agent). The step’s conversation is told.',
         'A step’s own conversation can link_ref, unlink_ref, add_note, tick_done_when and create_step on its step, each with a Take back, and im_done, which asks you in your Inbox to close it.',
+        'Read and edit the kinds of work (list_kinds, set_kind, remove_kind, move_kind), each edit shown to you with Take back; give a step a kind (kind on set_step or patch_step), and an epic its kind and the words every step keeps to (kind and keeps on set_journey).',
         'Bring the page to the step under discussion with focus_step, with one line beside it. Scrolling or picking takes the page back.',
       ],
     },
@@ -112,10 +115,15 @@ export const PREFERRED_PORT = 7840
  *   asks `epic.get` once and that answer becomes the record. From a press, and
  *   from nothing else. Refused, the app reads the host's file itself, as its
  *   MCP door has to; see `hostEpic` in `store.ts`.
- * - **`steps:read` — not declared**, for the same reason and more sharply: the
- *   steps are the thing this app is for. A journeys app that read its steps
- *   over a bridge would be a viewer, and a viewer is precisely what the
- *   extraction says this must stop being.
+ * - **`steps:read` — declared for whose turn a step is, and for nothing else.**
+ *   `steps.list` is never asked, for the reason it used to keep the word out
+ *   and more sharply: the steps are the thing this app is for, and a journeys
+ *   app that read its steps over a bridge would be a viewer. What is asked
+ *   under it is `steps.status` (protocol 2.119.0): whose turn one step is,
+ *   which the host works out from the conversations started for it and the
+ *   tracker reading, neither of which this app holds. Only the "Whose turn"
+ *   and "Actions" sections of a step's page ask it (`src/section.ts`), and
+ *   nothing of it is kept.
  * - **`selection:set` — declared, and it is the one write.** A person ticks a
  *   step and the references it carries become the canvas selection, which the
  *   host broadcasts to every framed module. It is what lets a list of references narrow
@@ -393,7 +401,13 @@ export const MANIFEST: Manifest = manifestSchema.parse({
       /* "I'm done" from a step's conversation (`im_done`): the page reports each open ask to the person's Inbox
          (`activity.set`), with Close and Not yet on the step. */
       'activity:report',
+      /* Whose turn a step is (`steps.status`, protocol 2.119.0), for the sections of a step's page (`src/section.ts`).
+         Never `steps.list`: the steps are this app's own. See the essay above. */
+      'steps:read',
     ],
+    /* Open a step's conversation from its page (`view.goto { show: agent-session }`, protocol 2.28.0): whichever
+       agent module keeps it shows it, named by nobody. */
+    navigates: ['show'],
     storage: true,
     /*
      * What this module publishes for every other one to read (protocol 2.21.0): an epic's steps, as
@@ -410,6 +424,9 @@ export const MANIFEST: Manifest = manifestSchema.parse({
      */
     scopes: ['epic', 'project'],
   },
+  /* Sections beside a step's record on its own page (protocol 2.124.0): each is this page at a view of its own,
+     drawing one part of the step (`src/section.ts`). */
+  sections: SECTIONS,
   health: '/healthz',
   /* What this module provides to others (protocol 2.85.0), found through `services.find`, never by id.
      It is the only writer of `.kehikot/journeys/`. */

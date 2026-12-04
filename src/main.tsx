@@ -19,8 +19,10 @@ import 'kehikot-module-protocol/client'
 import { mountPage } from 'kehikot-module-protocol/client/mount'
 
 import { App } from './app.tsx'
-import { start } from './journeys.ts'
+import { showSection, start } from './journeys.ts'
+import { sectionOf } from './section.ts'
 import { pageFallback } from './view/boundary.tsx'
+import { SectionPage } from './view/section.tsx'
 
 /**
  * The conversation, then React.
@@ -33,6 +35,10 @@ import { pageFallback } from './view/boundary.tsx'
  * in a blocking script in its head, before the first paint and before this bundle has loaded —
  * from what the host said last time, or the machine's preference for a page nothing frames.
  */
+/* A host framing this page at a section's view (`src/section.ts`): one section for one step, said before
+   anything is read, so the first read is already that step's epic. */
+const section = sectionOf(location.search)
+if (section) showSection(section)
 start()
 
 /*
@@ -40,4 +46,4 @@ start()
  * render that throws is told to the host and nothing leaves an empty dark frame behind (#39). Its
  * fallback is this page's own words and Reload (`PageFailed`).
  */
-mountPage('root', <App />, { fallback: pageFallback })
+mountPage('root', section ? <SectionPage /> : <App />, { fallback: pageFallback })

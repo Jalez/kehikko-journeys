@@ -16,7 +16,8 @@ import { WORK } from '../work.ts'
 const ROOT = join(import.meta.dir, '..')
 const SKIP = new Set(['node_modules', 'dist', 'test', 'notes', 'docs', 'seed', 'plugin', '.git', '.github'])
 const CODE = /\.(ts|tsx|js|json|html|css)$/
-const LEFT_OUT = new Set(['bun.lock', 'package.json', 'CHANGELOG.md'])
+/* `shipped-kinds.json`: the kinds of work a project starts with (#75). Its "Review" is a kind of work a person edits, not a module. */
+const LEFT_OUT = new Set(['bun.lock', 'package.json', 'CHANGELOG.md', 'shipped-kinds.json'])
 
 function files(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {

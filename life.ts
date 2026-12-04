@@ -220,12 +220,20 @@ export type StepDid = 'linked' | 'unlinked' | 'noted' | 'ticked'
 type Did = { id: string; at: string; by: By; kind: 'step'; did: StepDid; title: string; slug: string; step: string; value: string; label?: string; seen?: boolean }
 /** A follow-up step a conversation made: at the end of `slug`, or (`alone`) as a journey of its own; `landed` is the step as written. */
 type Created = { id: string; at: string; by: By; kind: 'created'; title: string; slug: string; alone: boolean; landed: unknown; seen?: boolean }
-export type Change = Moved | Made | Did | Created
+/**
+ * An edit of the project's kinds of work (`kindsStore.ts`, #75): the table as it was (`before`, null when there was
+ * no file and the shipped four were the table) and as the edit left it (`after`, `stable`). Taken back by
+ * `takeBackKinds`, while the table is still as the edit left it.
+ */
+export type KindsChanged = { id: string; at: string; by: By; kind: 'kinds'; title: string; said: string; before: unknown; after: string; seen?: boolean }
+export type Change = Moved | Made | Did | Created | KindsChanged
 
 const DIDS: readonly StepDid[] = ['linked', 'unlinked', 'noted', 'ticked']
 
 /** Whether a change is about one journey: the page and an agent are shown the ones that are. */
 export function touches(change: Change, slug: string): boolean {
+  /* The kinds are the project's, not one journey's: they are offered in Settings › Kinds. */
+  if (change.kind === 'kinds') return false
   return change.kind === 'moved' ? change.from === slug || change.to === slug : change.slug === slug
 }
 
@@ -257,6 +265,7 @@ function changeIn(value: unknown): Change | null {
   if (one.kind === 'epic' && typeof one.slug === 'string' && typeof one.after === 'string') return one as unknown as Made
   if (one.kind === 'step' && DIDS.includes(one.did as StepDid) && typeof one.slug === 'string' && typeof one.step === 'string' && typeof one.value === 'string') return one as unknown as Did
   if (one.kind === 'created' && typeof one.slug === 'string' && typeof one.alone === 'boolean') return one as unknown as Created
+  if (one.kind === 'kinds' && typeof one.said === 'string' && typeof one.after === 'string') return one as unknown as KindsChanged
   return null
 }
 
@@ -294,6 +303,7 @@ function keepChanges(project: string | null, changes: readonly Change[]): string
 /** A change in words, as the page and an agent read it. */
 export function changeSaid(change: Change): string {
   const by = BY_SAID[change.by]
+  if (change.kind === 'kinds') return `${by}: ${change.said}`
   if (change.kind === 'epic') return `${by} made “${change.title}” an epic.`
   if (change.kind === 'created') return change.alone ? `${by} made the step “${change.title}”, standing alone.` : `${by} added the step “${change.title}” to ${change.slug}.`
   if (change.kind === 'step') {
@@ -432,6 +442,9 @@ export function takeBack(project: string | null, id: string, on: string | null):
   if (store.trouble) return fail(store.trouble, 409)
   const forget = () => keepChanges(project, all.filter((one) => one.id !== id))
 
+  /* Taken back where the kinds are (`takeBackKinds`), which answers with the table and no journey. */
+  if (change.kind === 'kinds') return fail('That change is to the kinds of work: it is taken back in Settings › Kinds, or with `take_back` at the door.', 409)
+
   if (change.kind === 'step' || change.kind === 'created') {
     const out = change.kind === 'step' ? undoDid(project, store, change) : undoCreated(project, store, change)
     if (out.ok) forget()
@@ -511,6 +524,11 @@ function undoCreated(project: string | null, store: Held, change: Created): Live
     return { ok: true, journey, keeper: { by: 'journeys' }, said: `Took back: the step “${change.title}” is gone.`, tell: null, change: null }
   }
   return wrote(writeJourney(project, without(journey, at, keeperIn(store, change.slug))), `Took back: the step “${change.title}” is gone from ${change.slug}.`)
+}
+
+/** Forget one change: it was taken back. Null when it was, else why not. */
+export function forgetChange(project: string | null, id: string): string | null {
+  return keepChanges(project, changesOf(project).filter((one) => one.id !== id))
 }
 
 /** Put a change away: it is no longer offered on the page. It can still be taken back by its id. */

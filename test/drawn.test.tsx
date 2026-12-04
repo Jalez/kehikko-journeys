@@ -88,7 +88,11 @@ describe('mounting the page', () => {
     const client = entry.indexOf("import 'kehikot-module-protocol/client'")
     expect(client).toBeGreaterThan(-1)
     expect(entry.indexOf("from 'kehikot-module-protocol/client/mount'")).toBeGreaterThan(client)
-    expect(entry).toContain("mountPage('root', <App />, { fallback: pageFallback })")
+    expect(entry).toContain("mountPage('root', section ? <SectionPage /> : <App />, { fallback: pageFallback })")
+    /* A section of a step's page (`src/section.ts`) is said before anything is read: before `start`. */
+    const shown = entry.indexOf('if (section) showSection(section)')
+    expect(shown).toBeGreaterThan(entry.indexOf('const section = sectionOf(location.search)'))
+    expect(entry.indexOf('\nstart()')).toBeGreaterThan(shown)
     expect(entry).not.toContain('createRoot')
   })
 
