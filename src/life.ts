@@ -87,7 +87,7 @@ export function isAlone(journey: unknown): boolean {
  */
 export interface ChangeView {
   id: string
-  /** A move, a made epic, or (1.25.0) what a step's own conversation did to it: a link, an unlink, a note, a tick, a follow-up step. */
+  /** A move, a made epic, or (1.24.0) what a step's own conversation did to it: a link, an unlink, a note, a tick, a follow-up step. */
   kind: 'moved' | 'epic' | 'step' | 'created'
   by: 'person' | 'agent'
   at: string

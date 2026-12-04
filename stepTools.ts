@@ -10,7 +10,7 @@ import { lineIn } from './src/life.ts'
 import { planStepIds, stepPart } from './src/part.ts'
 
 /**
- * Tools a step's OWN conversation calls about its step (1.25.0, protocol 2.124.0 `caller-step.ts`): link and
+ * Tools a step's OWN conversation calls about its step (1.24.0, protocol 2.124.0 `caller-step.ts`): link and
  * unlink a ref, leave a note, tick a Done when, make a follow-up step, and say "I'm done". Each takes no `step`
  * and no `epic`: the caller's place token is the whole of the authority, and the host's record of the start
  * names the step (`resolveCallerStep`). A call that names another step is refused in the protocol's words

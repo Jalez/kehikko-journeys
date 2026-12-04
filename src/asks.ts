@@ -1,7 +1,7 @@
 import { LIMITS, type ActivityItem } from 'kehikot-module-protocol'
 
 /**
- * A step's conversation saying it is done (`im_done`, 1.25.0), as the page is handed it: one ask per step,
+ * A step's conversation saying it is done (`im_done`, 1.24.0), as the page is handed it: one ask per step,
  * waiting for the person's Close or Not yet. Pure, and shared by the page and the server (`asks.ts` beside
  * `doors.ts` keeps them).
  *

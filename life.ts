@@ -215,7 +215,7 @@ export const CHANGES_KEPT = 20
 
 type Moved = { id: string; at: string; by: By; kind: 'moved'; title: string; from: string; to: string; made: boolean; position: number; was: unknown; landed: unknown; seen?: boolean }
 type Made = { id: string; at: string; by: By; kind: 'epic'; title: string; slug: string; after: string; seen?: boolean }
-/** What a step's own conversation did to it through a caller-step tool (`stepTools.ts`), 1.25.0. `step` is its id in the plan; `value` the ref, the note's words or the outcome's id. */
+/** What a step's own conversation did to it through a caller-step tool (`stepTools.ts`), 1.24.0. `step` is its id in the plan; `value` the ref, the note's words or the outcome's id. */
 export type StepDid = 'linked' | 'unlinked' | 'noted' | 'ticked'
 type Did = { id: string; at: string; by: By; kind: 'step'; did: StepDid; title: string; slug: string; step: string; value: string; label?: string; seen?: boolean }
 /** A follow-up step a conversation made: at the end of `slug`, or (`alone`) as a journey of its own; `landed` is the step as written. */
