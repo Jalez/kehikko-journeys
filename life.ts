@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { LIMITS, messageSendResult, moduleDir, slugFrom, type MessagePlace } from 'kehikot-module-protocol'
+import { AGENT_TASKS, LIMITS, callDeclined, callUnavailable, closedSaid, messageSendResult, moduleDir, serviceCalled, slugFrom, type MessagePlace, type ServicesCallResult } from 'kehikot-module-protocol'
 import { askHost } from 'kehikot-module-protocol/serve'
 
 import { listedBy, type Keeper } from './keeper.ts'
@@ -27,7 +27,8 @@ import {
   type Step,
 } from './store.ts'
 import { BY_SAID, MOVED_FROM_MOST, asideOf, isAlone, lineIn, markOf, movedFromOf, type ChangeView } from './src/life.ts'
-import { stepPart } from './src/part.ts'
+import { planStepIds, stepPart } from './src/part.ts'
+import { changeOutcome, outcomesOf } from './src/doneWhen.ts'
 
 /**
  * A step's life, written (`src/life.ts` has the words and the reading): close with a line and reopen,
@@ -40,9 +41,10 @@ import { stepPart } from './src/part.ts'
  * Closing, reopening, dropping and making an epic tell the step's conversation, through the host's
  * messages (`messages.tell`, from this server, to the step's place: its epic and its part, and every
  * place it was moved from, where a conversation started for it still is). Nothing here knows which
- * agent runs it or how; any agent module's conversation there is told the same. A module cannot close
- * a conversation itself (Kehikot relays only `agent.tasks.start` for a module), so a dropped step's
- * conversation is told to stop and close, in words.
+ * agent runs it or how; any agent module's conversation there is told the same. A dropped step's
+ * conversation is also stopped (`agent.tasks.stop`, protocol 2.125.0, `stopped` below) when the drop
+ * came with a conversation's token; a host from before that relays no stop, and the conversation is
+ * told to stop and close, in words.
  *
  * ## Take back
  *
@@ -64,7 +66,7 @@ export interface Tell {
 
 export type Lived =
   | { ok: false; error: string; status?: number }
-  | { ok: true; journey: Journey; keeper: Keeper; said: string; tell: Tell | null; change: ChangeView | null }
+  | { ok: true; journey: Journey; keeper: Keeper; said: string; tell: Tell | null; change: ChangeView | null; stop?: { epic: string; id: string } }
 
 const fail = (error: string, status?: number): Lived => ({ ok: false, error, ...(status ? { status } : {}) })
 
@@ -192,7 +194,8 @@ export function dropStep(project: string | null, slug: string, where: Where, say
   if ('error' in found) return fail(found.error)
   const step = open.journey.steps[found.at]!
   const keeper = keeperIn(open.store, slug)
-  return wrote(
+  const stop = { epic: slug, id: planStepIds(open.journey.steps)[found.at]! }
+  const out = wrote(
     writeJourney(project, without(open.journey, found.at, keeper)),
     `Dropped step ${found.at + 1} (“${step.title}”): “${line.line}”.${partStaysSaid(keeper, slug, stepPart(step))}`,
     {
@@ -200,6 +203,7 @@ export function dropStep(project: string | null, slug: string, where: Where, say
       body: `The step “${step.title}” of ${slug} was dropped by ${who(by)}: “${line.line}”. Stop working on it and close this conversation: there is nothing left for it to do.`,
     },
   )
+  return out.ok ? { ...out, stop } : out
 }
 
 /* ------------------------------------------------------------------ the changes that can be taken back */
@@ -211,7 +215,19 @@ export const CHANGES_KEPT = 20
 
 type Moved = { id: string; at: string; by: By; kind: 'moved'; title: string; from: string; to: string; made: boolean; position: number; was: unknown; landed: unknown; seen?: boolean }
 type Made = { id: string; at: string; by: By; kind: 'epic'; title: string; slug: string; after: string; seen?: boolean }
-export type Change = Moved | Made
+/** What a step's own conversation did to it through a caller-step tool (`stepTools.ts`), 1.24.0. `step` is its id in the plan; `value` the ref, the note's words or the outcome's id. */
+export type StepDid = 'linked' | 'unlinked' | 'noted' | 'ticked'
+type Did = { id: string; at: string; by: By; kind: 'step'; did: StepDid; title: string; slug: string; step: string; value: string; label?: string; seen?: boolean }
+/** A follow-up step a conversation made: at the end of `slug`, or (`alone`) as a journey of its own; `landed` is the step as written. */
+type Created = { id: string; at: string; by: By; kind: 'created'; title: string; slug: string; alone: boolean; landed: unknown; seen?: boolean }
+export type Change = Moved | Made | Did | Created
+
+const DIDS: readonly StepDid[] = ['linked', 'unlinked', 'noted', 'ticked']
+
+/** Whether a change is about one journey: the page and an agent are shown the ones that are. */
+export function touches(change: Change, slug: string): boolean {
+  return change.kind === 'moved' ? change.from === slug || change.to === slug : change.slug === slug
+}
 
 /** The same value, said the same way whatever order its keys were written in. */
 export function stable(value: unknown): string {
@@ -239,6 +255,8 @@ function changeIn(value: unknown): Change | null {
   if (typeof one.id !== 'string' || typeof one.at !== 'string' || (one.by !== 'person' && one.by !== 'agent') || typeof one.title !== 'string') return null
   if (one.kind === 'moved' && typeof one.from === 'string' && typeof one.to === 'string' && typeof one.position === 'number') return one as unknown as Moved
   if (one.kind === 'epic' && typeof one.slug === 'string' && typeof one.after === 'string') return one as unknown as Made
+  if (one.kind === 'step' && DIDS.includes(one.did as StepDid) && typeof one.slug === 'string' && typeof one.step === 'string' && typeof one.value === 'string') return one as unknown as Did
+  if (one.kind === 'created' && typeof one.slug === 'string' && typeof one.alone === 'boolean') return one as unknown as Created
   return null
 }
 
@@ -277,6 +295,13 @@ function keepChanges(project: string | null, changes: readonly Change[]): string
 export function changeSaid(change: Change): string {
   const by = BY_SAID[change.by]
   if (change.kind === 'epic') return `${by} made “${change.title}” an epic.`
+  if (change.kind === 'created') return change.alone ? `${by} made the step “${change.title}”, standing alone.` : `${by} added the step “${change.title}” to ${change.slug}.`
+  if (change.kind === 'step') {
+    if (change.did === 'linked') return `${by} linked ${change.value} to “${change.title}”.`
+    if (change.did === 'unlinked') return `${by} took ${change.value} off “${change.title}”.`
+    if (change.did === 'noted') return `${by} noted on “${change.title}”: ${change.value}`
+    return `${by} ticked “${change.label ?? change.value}” on “${change.title}”.`
+  }
   return change.made ? `${by} moved “${change.title}” out of ${change.from} to stand alone.` : `${by} moved “${change.title}” from ${change.from} to ${change.to}.`
 }
 
@@ -285,21 +310,21 @@ const viewOf = (change: Change): ChangeView => ({ id: change.id, kind: change.ki
 /** The changes that touch one journey, oldest first, as the page is handed them. */
 export function changesFor(project: string | null, slug: string): ChangeView[] {
   return changesOf(project)
-    .filter((one) => (one.kind === 'moved' ? one.from === slug || one.to === slug : one.slug === slug))
+    .filter((one) => touches(one, slug))
     .map(viewOf)
 }
 
-function keepChange(project: string | null, change: Change): { view: ChangeView; unkept: string } {
+export function keepChange(project: string | null, change: Change): { view: ChangeView; unkept: string } {
   const why = keepChanges(project, [...changesOf(project), change])
   return { view: viewOf(change), unkept: why ? ` It cannot be taken back: that it happened could not be kept (${why}).` : '' }
 }
 
-const newId = (): string => randomBytes(6).toString('hex')
+export const newId = (): string => randomBytes(6).toString('hex')
 
 /* ------------------------------------------------------------------ move out */
 
 /** A slug of its own for a step that stands alone: out of its title, unlike every journey's and every epic's the host keeps. */
-function aloneSlug(project: string | null, store: Held, title: string): string {
+export function aloneSlug(project: string | null, store: Held, title: string): string {
   const base = (slugFrom(title).slice(0, 60).replace(/-+$/, '') || 'step').replace(/[^a-z0-9-]/g, '')
   let slug = base || 'step'
   for (let n = 2; Object.hasOwn(store.journeys, slug) || hostEpic(project, slug).found !== 'none' || !isSlug(slug); n += 1) slug = `${base || 'step'}-${n}`
@@ -407,6 +432,12 @@ export function takeBack(project: string | null, id: string, on: string | null):
   if (store.trouble) return fail(store.trouble, 409)
   const forget = () => keepChanges(project, all.filter((one) => one.id !== id))
 
+  if (change.kind === 'step' || change.kind === 'created') {
+    const out = change.kind === 'step' ? undoDid(project, store, change) : undoCreated(project, store, change)
+    if (out.ok) forget()
+    return out
+  }
+
   if (change.kind === 'epic') {
     const journey = journeyIn(store, change.slug)
     if (!journey) return fail(`${change.slug} is no longer here, so it was not taken back.`, 404)
@@ -439,6 +470,47 @@ export function takeBack(project: string | null, id: string, on: string | null):
     tell: null,
     change: null,
   }
+}
+
+/** Take back what a step's conversation did to it, while it is still as it left it. */
+function undoDid(project: string | null, store: Held, change: Did): Lived {
+  const journey = journeyIn(store, change.slug)
+  const at = journey ? planStepIds(journey.steps).indexOf(change.step) : -1
+  if (!journey || at < 0) return fail(`“${change.title}” is no longer in ${change.slug}, so nothing was taken back.`, 404)
+  const step = journey.steps[at]!
+  const done = (next: Step, said: string): Lived => wrote(writeJourney(project, withStepAs(journey, at, next)), said)
+  if (change.did === 'linked') {
+    if (!step.refs.includes(change.value)) return fail(`${change.value} is no longer linked to “${change.title}”, so there was nothing to take back.`, 409)
+    return done({ ...step, refs: step.refs.filter((one) => one !== change.value) }, `Took back: ${change.value} is no longer linked to “${change.title}”.`)
+  }
+  if (change.did === 'unlinked') {
+    if (step.refs.includes(change.value)) return fail(`${change.value} is linked to “${change.title}” again already, so there was nothing to take back.`, 409)
+    return done({ ...step, refs: [...step.refs, change.value] }, `Took back: ${change.value} is linked to “${change.title}” again.`)
+  }
+  if (change.did === 'noted') {
+    const place = step.notes.lastIndexOf(change.value)
+    if (place < 0) return fail(`That note is no longer on “${change.title}”, so there was nothing to take back.`, 409)
+    return done({ ...step, notes: step.notes.filter((_, i) => i !== place) }, `Took back the note on “${change.title}”.`)
+  }
+  const outcome = outcomesOf(step).find((one) => one.id === change.value)
+  if (!outcome?.done) return fail(`“${change.label ?? change.value}” is not ticked any more, so there was nothing to take back.`, 409)
+  const unticked = changeOutcome(step, { tick: change.value, done: false })
+  if (!unticked.ok) return fail(`${unticked.error} Nothing was taken back.`)
+  return done(unticked.step, `Took back: “${outcome.text}” is not ticked.`)
+}
+
+/** Take back a follow-up step a conversation made, while nothing has happened to it since. */
+function undoCreated(project: string | null, store: Held, change: Created): Lived {
+  const journey = journeyIn(store, change.slug)
+  if (!journey) return fail(`${change.slug} is no longer here, so nothing was taken back.`, 404)
+  const at = journey.steps.findIndex((one) => stable(one) === stable(change.landed))
+  if (at < 0) return fail(`“${change.title}” has changed since it was made, so it stays: nothing was taken back.`, 409)
+  if (change.alone && isAlone(journey) && journey.steps.length === 1) {
+    const why = removeJourney(project, change.slug)
+    if (why) return fail(`${why} Nothing was taken back.`)
+    return { ok: true, journey, keeper: { by: 'journeys' }, said: `Took back: the step “${change.title}” is gone.`, tell: null, change: null }
+  }
+  return wrote(writeJourney(project, without(journey, at, keeperIn(store, change.slug))), `Took back: the step “${change.title}” is gone from ${change.slug}.`)
 }
 
 /** Put a change away: it is no longer offered on the page. It can still be taken back by its id. */
@@ -479,4 +551,46 @@ export async function told(project: string, tell: Tell | null, teller: Teller = 
   }
   if (sent) return ' Its conversation was told.'
   return ` Its conversation could not be told: ${why.join(' ')}`
+}
+
+/* ------------------------------------------------------------------ stopping a dropped step's conversation */
+
+/** What a stop came to; `tooOld`: the host does not answer `services.call` at all. */
+export type Stop = ServicesCallResult & { tooOld?: boolean }
+
+export interface Stopper {
+  /** Ask the host to stop the conversation this module started for a step (`agent.tasks.stop`, 2.125.0), for the conversation the token names. */
+  stop: (project: string, token: string, forStep: { epic: string; id: string }) => Promise<Stop>
+}
+
+/** How this server asks; a test stands another in. */
+export const STOP: Stopper = {
+  async stop(project, token, forStep) {
+    const asked = await askHost('services.call', { service: AGENT_TASKS, op: 'stop', body: { forStep }, token }, { module: ID, project, timeoutMs: LIMITS.SERVICE_CALL_MS })
+    if (asked.ok) return serviceCalled(AGENT_TASKS, 'stop', asked.data)
+    if (asked.declined === 'host-too-old') return { ...callDeclined(asked.why), tooOld: true }
+    return asked.refused === 'grant' ? callDeclined(asked.why) : callUnavailable(asked.why)
+  },
+}
+
+/** Whether a stop came to nothing because the host is from before 2.125.0: it relays no stop, or no call at all. */
+export const stopTooOld = (said: Stop): boolean => said.tooOld === true || (said.outcome === 'declined' && said.why === closedSaid(AGENT_TASKS, 'stop'))
+
+/**
+ * Stop a dropped step's conversation, and say what came of it in a sentence. Empty when there is nothing to
+ * add to what telling it already said: no token to ask with, or a host from before 2.125.0, which is told the
+ * dropped step in words only (`told`). Never throws.
+ */
+export async function stopped(project: string, token: string | null, forStep: { epic: string; id: string } | undefined, stopper: Stopper = STOP): Promise<string> {
+  if (!token || !forStep) return ''
+  const said: Stop = await stopper.stop(project, token, forStep).catch((error: unknown) => callUnavailable(error instanceof Error ? error.message : String(error)))
+  if (said.outcome === 'answered') {
+    const { outcome, why } = (said.answer ?? {}) as { outcome?: string; why?: string }
+    if (outcome === 'stopped') return ` ${why || 'Its conversation was stopped.'}`
+    return ` Its conversation was not stopped: ${why || 'Kehikot did not say why.'}`
+  }
+  if (stopTooOld(said)) return ''
+  if (said.outcome === 'asked') return ' Kehikot asks the person whether to stop its conversation.'
+  if (said.outcome === 'declined') return ` Its conversation was not stopped: ${said.why}`
+  return ` Its conversation could not be stopped: ${said.why}`
 }

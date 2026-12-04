@@ -202,7 +202,7 @@ describe('drop with a line', () => {
     await press(more(2))
     await press(button(stepOf(2), 'Drop…'))
     const form = stepOf(2).querySelector('[data-life-form="drop"]') as HTMLFormElement
-    expect(form.textContent).toContain('its conversation is told to stop and close')
+    expect(form.textContent).toContain('its conversation is stopped and told why')
     fireEvent.change(form.querySelector('input')!, { target: { value: 'not wanted' } })
     fireEvent.submit(form)
     await settle()
@@ -224,5 +224,82 @@ describe('a step standing alone', () => {
     expect(posted[0]!.body.step).toBeUndefined()
     expect(document.querySelector('[data-alone]')).toBeNull()
     expect(document.querySelector('[data-change="e1"]')!.textContent).toContain('You made “A journey” an epic.')
+  })
+})
+
+describe('a step’s conversation says it is done', () => {
+  const ASK = { id: 'k1', at: '2026-12-04T10:00:00.000Z', slug: 'probe', step: 'two', part: 'two', title: 'Two', line: 'merged in !5' }
+
+  test('one Inbox item, Close and Not yet on the step; Close sends the ask and both go at once', async () => {
+    store.journey = { ...store.journey, steps: STEPS, asks: [ASK] } as unknown as typeof store.journey
+    const host = stubHost({ answers: ['selection.set', 'content.changed', 'tracker.get', 'activity.set'] })
+    render(<App />)
+    projects += 1
+    host.greet([], { projectPath: `/Users/somebody/Projects/life-${projects}` })
+    await settle()
+    await settle()
+    const reported = () => host.asked('activity.set').map((one) => (one.params as { items: { id: string; place?: unknown }[] }).items)
+    expect(reported().at(-1)).toEqual([expect.objectContaining({ id: 'done-ask:k1', state: 'attention', place: { epic: 'probe', parts: ['two'] } }) as never])
+    const line = stepOf(2).querySelector('[data-ask="k1"]')!
+    expect(line.textContent).toContain('Its conversation says it is done: merged in !5')
+    expect(stepOf(1).querySelector('[data-ask]')).toBeNull()
+    answering(() => ({ steps: [STEPS[0], { ...STEPS[1], marked: { at: '2026-12-04T10:01:00.000Z', says: 'merged in !5' } }], journey: { asks: undefined }, said: 'Closed step 2 (“Two”): “merged in !5”.' }))
+    await press(button(line, 'Close'))
+    expect(posted).toEqual([{ path: '/api/ask/close', body: expect.objectContaining({ ask: 'k1' }) as never }])
+    expect(document.querySelector('[data-ask]')).toBeNull()
+    expect(reported().at(-1)).toEqual([])
+    expect(stepOf(2).querySelector('[data-life="closed"]')!.textContent).toContain('merged in !5')
+  })
+
+  test('Not yet sends the ask, and the step stays open', async () => {
+    store.journey = { ...store.journey, steps: STEPS, asks: [ASK] } as unknown as typeof store.journey
+    await framed()
+    answering(() => ({ journey: { asks: undefined }, said: '“Two” stays open: not yet.' }))
+    await press(button(stepOf(2).querySelector('[data-ask]')!, 'Not yet'))
+    expect(posted).toEqual([{ path: '/api/ask/not-yet', body: expect.objectContaining({ ask: 'k1' }) as never }])
+    expect(document.querySelector('[data-ask]')).toBeNull()
+    expect(stepOf(2).querySelector('[data-life]')).toBeNull()
+  })
+})
+
+describe('drop stops its conversation', () => {
+  test('the stop is asked in the press, for the step, and what came of it is said', async () => {
+    const host = stubHost({ answers: ['selection.set', 'content.changed', 'tracker.get', 'services.call'] })
+    render(<App />)
+    projects += 1
+    host.greet([], { projectPath: `/Users/somebody/Projects/life-${projects}` })
+    await settle()
+    await settle()
+    answering(() => ({ steps: [STEPS[0]], said: 'Dropped step 2 (“Two”): “not wanted”. Its conversation was told.' }))
+    await press(more(2))
+    await press(button(stepOf(2), 'Drop…'))
+    const form = stepOf(2).querySelector('[data-life-form="drop"]') as HTMLFormElement
+    fireEvent.change(form.querySelector('input')!, { target: { value: 'not wanted' } })
+    fireEvent.submit(form)
+    expect(host.asked('services.call').map((one) => one.params)).toEqual([{ service: 'agent.tasks', op: 'stop', body: { forStep: { epic: 'probe', id: 'two' } } }])
+    host.answer('services.call', { outcome: 'asked', why: '', answer: null })
+    await settle()
+    await settle()
+    expect(posted[0]!.path).toBe('/api/step/drop')
+    expect(wire.getSnapshot().said).toContain('Kehikot asks you whether to stop its conversation.')
+  })
+
+  test('a host that relays no stop: the conversation is told, as before', async () => {
+    const host = stubHost({ answers: ['selection.set', 'content.changed', 'tracker.get', 'services.call'] })
+    render(<App />)
+    projects += 1
+    host.greet([], { projectPath: `/Users/somebody/Projects/life-${projects}` })
+    await settle()
+    await settle()
+    answering(() => ({ steps: [STEPS[0]], said: 'Dropped step 2 (“Two”): “not wanted”. Its conversation was told.' }))
+    await press(more(2))
+    await press(button(stepOf(2), 'Drop…'))
+    const form = stepOf(2).querySelector('[data-life-form="drop"]') as HTMLFormElement
+    fireEvent.change(form.querySelector('input')!, { target: { value: 'not wanted' } })
+    fireEvent.submit(form)
+    host.answer('services.call', { outcome: 'declined', why: 'Kehikot does not relay agent.tasks.stop for a module.', answer: null })
+    await settle()
+    await settle()
+    expect(wire.getSnapshot().said).toBe('Dropped step 2 (“Two”): “not wanted”. Its conversation was told.')
   })
 })

@@ -84,6 +84,8 @@ describe('the manifest a host reads', () => {
       'services:read',
       'services:call',
       'agents:message',
+      'steps:record',
+      'activity:report',
     ])
     expect(MANIFEST.declares.uses).not.toContain('live:read')
     expect(MANIFEST.declares.uses).not.toContain('steps:read')

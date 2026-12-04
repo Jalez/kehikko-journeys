@@ -9,6 +9,7 @@ import {
   partsSetResult,
   readTrackerRef,
   serviceCalled,
+  closedSaid,
   trackerReadingResult,
   trackerRefreshResult,
   type Disposition,
@@ -40,6 +41,8 @@ import { pickedState } from './refs.ts'
 import { bounded, firstShown, samePick, togglePick } from './refs.ts'
 import { get, post, standIn, standingIn as projectStanding } from './store/api.ts'
 import type { ChangeView } from './life.ts'
+import { askItems } from './asks.ts'
+import { planStepIds } from './part.ts'
 import { treeOf } from './tree.ts'
 import type { Pointing } from '../wire/pointing.ts'
 import { follower, streamFor } from './following.ts'
@@ -383,6 +386,23 @@ function set(patch: Partial<State>): void {
   })
   offerRefresh()
   rows()
+  inboxed()
+}
+
+/**
+ * The open "I'm done" asks of the project, reported to the person's Inbox (`activity.set`) as one item each
+ * (`src/asks.ts`), whenever the list a read handed over moves. Nothing is said before a journey has been read:
+ * a page with nothing read does not know there are none.
+ */
+let inboxedKey: string | null = null
+function inboxed(): void {
+  const journey = state.journey
+  if (!journey || !greeted()) return
+  const items = askItems(journey.asks ?? [])
+  const key = JSON.stringify(items)
+  if (key === inboxedKey) return
+  inboxedKey = key
+  host.activity(items)
 }
 
 export function say(what: string): void {
@@ -1288,9 +1308,47 @@ export function moveOutStep(index: number, to: { slug: string } | { alone: true 
   return whileWriting(() => living('/api/step/move-out', index, 'alone' in to ? { alone: true } : { to: to.slug }))
 }
 
-/** Drop a step with a line. */
+/**
+ * Drop a step with a line. Its conversation is stopped too (`agent.tasks.stop`, 2.125.0): the request goes out
+ * in the press itself, as Start's does, since the host reads the press as it arrives, and the host's dialog
+ * asks the person every time. A host from before that relays no stop: the conversation is told in words only.
+ */
 export function dropWithLine(index: number, says: string): Promise<boolean> {
-  return whileWriting(() => living('/api/step/drop', index, { says }))
+  const being = state.journey
+  const step = being?.steps[index]
+  const stopping = being && step && canStart() && says.trim() ? stopAsked(host.request(CALL_SERVICE, { service: AGENT_TASKS, op: 'stop', body: { forStep: { epic: being.slug, id: planStepIds(being.steps)[index]! } } })) : null
+  return whileWriting(async () => {
+    const kept = await living('/api/step/drop', index, { says })
+    const stop = stopping ? await stopping : ''
+    if (stop) set({ said: `${state.said}${kept ? '' : ' It was not dropped all the same.'} ${stop}`.trim() })
+    return kept
+  })
+}
+
+/** What became of asking to stop a dropped step's conversation, in a sentence; empty when it adds nothing to what telling it said. */
+async function stopAsked(asking: Promise<unknown>): Promise<string> {
+  try {
+    const answer = serviceCalled(AGENT_TASKS, 'stop', await asking)
+    if (answer.outcome === 'asked') return 'Kehikot asks you whether to stop its conversation.'
+    if (answer.outcome === 'answered') {
+      const { outcome, why } = (answer.answer ?? {}) as { outcome?: string; why?: string }
+      return outcome === 'stopped' ? why || 'Its conversation was stopped.' : `Its conversation was not stopped: ${why || 'Kehikot did not say why.'}`
+    }
+    /* A host from before 2.125.0 relays no stop: the conversation is told, as before. */
+    if (answer.outcome === 'declined' && answer.why === closedSaid(AGENT_TASKS, 'stop')) return ''
+    return `Its conversation was not stopped: ${answer.why}`
+  } catch {
+    /* A host too old to know the call, or silent: the conversation is told in words, as before. */
+    return ''
+  }
+}
+
+/** The person's answer to a step's conversation saying it is done: Close (with its line) or Not yet. */
+export function answerAsk(id: string, answer: 'close' | 'not-yet'): Promise<boolean> {
+  const being = state.journey
+  /* Gone from the view at once, whatever the store says: an answered ask leaves no clutter. */
+  if (being) set({ journey: { ...being, asks: (being.asks ?? []).filter((one) => one.id !== id) } })
+  return whileWriting(() => living(answer === 'close' ? '/api/ask/close' : '/api/ask/not-yet', null, { ask: id }))
 }
 
 /** Make an epic of the standalone step this journey is. */
@@ -1448,7 +1506,8 @@ export function startStep(index: number): string | undefined {
   if (state.starting !== null) return no('Nothing more was asked: a step is being asked for already.')
   const built = briefOf(being, index)
   if (!built) return no('There is nothing to say of that step, so nothing was asked.')
-  const asking = host.request(CALL_SERVICE, { service: AGENT_TASKS, op: 'start', body: { title: built.title, brief: built.brief } })
+  /* The step it is for (protocol 2.117.0): the host records it, which is what gives the conversation its own step's tools. */
+  const asking = host.request(CALL_SERVICE, { service: AGENT_TASKS, op: 'start', body: { title: built.title, brief: built.brief, step: { epic: being.slug, id: planStepIds(being.steps)[index]! } } })
   set({ starting: startKey(being, index), said: '', startSaid: null })
   void startAsked(asking, being, index, built.cut)
   return undefined
