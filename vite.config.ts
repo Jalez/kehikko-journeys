@@ -2,9 +2,10 @@ import { resolve } from 'node:path'
 
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
-import { doors, originFor, serves } from 'kehikot-module-protocol/serve'
+import { beforeDoors, doors, originFor, serves } from 'kehikot-module-protocol/serve'
 import { defineConfig, type Plugin } from 'vite'
 
+import { briefDoor } from './briefDoor.ts'
 import { BUILD, MANIFEST, TICKET, answer, servingAt, stream } from './doors.ts'
 import { ID, PREFERRED_PORT } from './manifest.ts'
 import { ours } from './skills.ts'
@@ -139,6 +140,8 @@ export default defineConfig({
   plugins: [
     serves({ id: ID, prefer: PREFERRED_PORT }),
     skillOrigin(),
+    /* `steps.brief` for the host alone (`briefDoor.ts`): asked before the doors, headers and all, as `serve.ts` mounts it too. */
+    beforeDoors(briefDoor()),
     doors({
       manifest: MANIFEST,
       answer,
