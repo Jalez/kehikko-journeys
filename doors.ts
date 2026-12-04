@@ -22,7 +22,9 @@ import {
 } from './src/gates.ts'
 import { workStages } from './work.ts'
 import { askToStart, askedSteps, keepAsked } from './starts.ts'
-import { changesFor, changesOf, changeSaid, closeStep, dropStep, makeEpic, moveOut, putAway, reopenStep, setAside, takeBack, told, type Lived } from './life.ts'
+import { changesFor, changesOf, changeSaid, closeStep, dropStep, makeEpic, moveOut, putAway, reopenStep, setAside, stopped, takeBack, told, touches, type Lived } from './life.ts'
+import { answerAsk, asksOf } from './asks.ts'
+import { callCallerTool, isCallerTool, listedFor } from './stepTools.ts'
 import { asideOf, isAlone, markOf } from './src/life.ts'
 import { briefOf } from './src/brief.ts'
 import { ASKED_CAME, type AskedToStart } from './src/asked.ts'
@@ -30,7 +32,7 @@ import { changeIn, changeOutcome, replaceOutcomes } from './src/doneWhen.ts'
 
 import { JOURNEYS_KEEP, listedBy, type Keeper } from './keeper.ts'
 import { LIMITS, PART_ID, PLACE_TOKEN, PLACE_TOKEN_ARG, manifestSchema, slugFrom, type Manifest } from 'kehikot-module-protocol'
-import { stepPart } from './src/part.ts'
+import { planStepIds, stepPart } from './src/part.ts'
 import { ID, MANIFEST as DECLARED, VERSION } from './manifest.ts'
 import { serveFrom, skillAt, skillDeclarations } from './skills.ts'
 import { resolveProject } from './project.ts'
@@ -286,7 +288,14 @@ export function writeTicketFor(projectPath: string | null | undefined): string |
  * built in response to. The browser draws the answer; it does not reach one.
  */
 function view(journey: Journey, keeper: Keeper, unsettled = false, project?: string | null) {
-  return { ...viewed(journey, keeper, unsettled, project), ...startsOf(journey, project), ...changesOn(journey, project) }
+  return { ...viewed(journey, keeper, unsettled, project), ...startsOf(journey, project), ...changesOn(journey, project), ...asksIn(project) }
+}
+
+/** Every open "I'm done" of the project (`asks.ts`): the page reports them to the Inbox and draws Close and Not yet on their steps. Absent when none. */
+function asksIn(project: string | null | undefined): { asks?: ReturnType<typeof asksOf> } {
+  if (project === undefined || project === null) return {}
+  const found = asksOf(project)
+  return found.length ? { asks: found } : {}
 }
 
 /** The moves and made epics of this journey that can be taken back (`life.ts`); absent when there are none. */
@@ -305,7 +314,7 @@ function lifeSaid(journey: Journey, project: string): string {
     if (mark) lines.push(`  step ${i + 1} (${stepPart(step) ?? 'no part'})\tclosed ${mark.at}${mark.says ? `: “${mark.says}”` : ''}`)
     else if (asideOf(step)) lines.push(`  step ${i + 1} (${stepPart(step) ?? 'no part'})\tset aside since ${asideOf(step)!.at}`)
   })
-  for (const change of changesOf(project).filter((one) => (one.kind === 'moved' ? one.from === journey.slug || one.to === journey.slug : one.slug === journey.slug))) {
+  for (const change of changesOf(project).filter((one) => touches(one, journey.slug))) {
     lines.push(`  change ${change.id}\t${changeSaid(change)} (take_back takes it back while nothing has happened to it since)`)
   }
   return lines.length ? `A STEP'S LIFE (closed, set aside, standing alone, and what can be taken back):\n${lines.join('\n')}\n\n` : ''
@@ -1811,13 +1820,14 @@ async function living(
   args: Record<string, unknown>,
   act: (project: string, slug: string, where: { position?: number; id?: string }) => Lived,
   needsStep = true,
+  token: string | null = null,
 ): Promise<string> {
   const at = lifeArgs(args)
   if ('error' in at) return at.error
   if (needsStep && !at.where.id && !at.where.position) return 'Which step? Pass `step`, its id from `get_journey`, or its 1-based `position`. Nothing was changed.'
   const out = act(at.project, at.slug, at.where)
   if (!out.ok) return out.error
-  return `${out.said}${await told(at.project, out.tell)}${out.change ? ` The change is ${out.change.id}.` : ''}`
+  return `${out.said}${await told(at.project, out.tell)}${await stopped(at.project, token, out.stop)}${out.change ? ` The change is ${out.change.id}.` : ''}`
 }
 
 const TOOLS: Record<string, { description: string; schema: object; annotations: Annotations; run: ToolCall; ask?: AskingCall }> = {
@@ -2375,8 +2385,8 @@ const TOOLS: Record<string, { description: string; schema: object; annotations: 
 
   drop_step: {
     description:
-      'Drop one step with a line (`says`: why it is not wanted): it goes from the journey, and its conversation is told to stop and ' +
-      'close, through Kehikot. For a step that is DONE, close it with `close_step` instead, which keeps it on the record. Name it ' +
+      'Drop one step with a line (`says`: why it is not wanted): it goes from the journey, and the conversation started for it is ' +
+      'stopped (Kehikot 2.125 and later) and told why, through Kehikot. For a step that is DONE, close it with `close_step` instead, which keeps it on the record. Name it ' +
       'by `step` or `position`. Do it on the person’s word.',
     schema: {
       type: 'object',
@@ -2391,13 +2401,14 @@ const TOOLS: Record<string, { description: string; schema: object; annotations: 
     },
     annotations: { title: 'Drop a step', readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     run: () => 'Nothing was dropped: dropping tells the step’s conversation through Kehikot, which takes a moment this door does not wait.',
-    ask: (args) => living(args, (project, slug, where) => dropStep(project, slug, where, args.says, 'agent')),
+    ask: (args, token) => living(args, (project, slug, where) => dropStep(project, slug, where, args.says, 'agent'), true, token),
   },
 
   take_back: {
     description:
-      'Take back one move of a step, or one made epic, by its `change` id (from the answer that made it, or `get_journey`): the ' +
-      'step goes back where it was, or the epic is a standalone step again. Refused, with nothing changed, once something has ' +
+      'Take back one move of a step, one made epic, or what a step’s conversation did to its step (a link, an unlink, a note, a tick, a ' +
+      'follow-up step), by its `change` id (from the answer that made it, or `get_journey`): the step goes back where it was, the epic is a ' +
+      'standalone step again, or the link, note, tick or step is undone. Refused, with nothing changed, once something has ' +
       'happened to it since.',
     schema: {
       type: 'object',
@@ -2617,7 +2628,7 @@ const TOOLS: Record<string, { description: string; schema: object; annotations: 
       const said = await askToStart(
         { project: named.project, slug, step: stepPart(step) ?? '', position: at + 1, title: step.title },
         token,
-        { title: built.title, brief: built.brief },
+        { title: built.title, brief: built.brief, step: { epic: slug, id: planStepIds(journey.steps)[at]! } },
       )
       return built.cut.length ? `${said} What it was told was cut to fit: ${andSaid(built.cut)} ${built.cut.length === 1 ? 'is' : 'are'} not whole there.` : said
     },
@@ -2809,7 +2820,8 @@ function mcp(rpc: Rpc): Reply {
         '`after` orders steps, `next_step` names the first step free to start, and `start_step` asks Kehikot to have an agent start on one, within the limits the person set there. Its `phases` on `set_journey` ' +
         'are its labelled sections, left to right, and `phase` on `set_step` puts a step in one. The person designs one with ' +
         'the /journey skill this module offers. While you talk a person through a journey, `focus_step` brings the page to the step ' +
-        'you are on, and lights it; it is read-only.',
+        'you are on, and lights it; it is read-only. A conversation started for a step also has tools for its OWN step, which name no step: ' +
+        '`link_ref`, `unlink_ref`, `add_note`, `tick_done_when`, `create_step` for a follow-up, and `im_done`, which asks the person to close it.',
     })
   }
   /* A notification carries no id and is answered with nothing. */
@@ -2916,7 +2928,8 @@ export async function answer(
     return ok({ ok: true, ...(await workStages(project, refs)) })
   }
 
-  const reply = (await lifeRoute(method, path, sent, ticket)) ?? (await asking(method, path, asked, sent)) ?? answerAt(method, path, asked, sent, ticket)
+  const reply = (await callerStepRoute(method, path, asked, sent)) ?? (await lifeRoute(method, path, sent, ticket)) ?? (await asking(method, path, asked, sent)) ?? answerAt(method, path, asked, sent, ticket)
+  if (path === '/mcp' && method === 'POST' && sent?.method === 'tools/list') await withCallerTools(reply, asked)
   if (!reply || notes.length === 0) return reply
   const said = reply.body as Record<string, unknown> | null
   if (path === '/mcp' && said && typeof said === 'object') {
@@ -2953,7 +2966,7 @@ function pageRefused(body: Record<string, unknown>, ticket: string | null): Repl
 }
 
 /** The page's presses on a step's life (`life.ts`): asynchronous, because some tell the step's conversation through the host. */
-const LIFE_ROUTES = ['/api/step/close', '/api/step/reopen', '/api/step/aside', '/api/step/move-out', '/api/step/drop', '/api/journey/epic', '/api/change/take-back', '/api/change/put-away']
+const LIFE_ROUTES = ['/api/step/close', '/api/step/reopen', '/api/step/aside', '/api/step/move-out', '/api/step/drop', '/api/journey/epic', '/api/change/take-back', '/api/change/put-away', '/api/ask/close', '/api/ask/not-yet']
 
 async function lifeRoute(method: string, path: string, body: Record<string, unknown> | null, ticket: string | null): Promise<Reply | null> {
   if (method !== 'POST' || !LIFE_ROUTES.includes(path)) return null
@@ -2974,10 +2987,28 @@ async function lifeRoute(method: string, path: string, body: Record<string, unkn
     : path === '/api/step/move-out' ? moveOut(project, slug, where, body.alone === true ? { alone: true } : { slug: str(body.to, MAX_SLUG) }, 'person')
     : path === '/api/step/drop' ? dropStep(project, slug, where, body.says, 'person')
     : path === '/api/journey/epic' ? makeEpic(project, slug, 'person')
+    : path === '/api/ask/close' || path === '/api/ask/not-yet' ? answerAsk(project, str(body.ask, 40), path === '/api/ask/close' ? 'close' : 'not-yet')
     : takeBack(project, str(body.change, 40), slug || null)
   if (!out.ok) return bad(out.error, out.status)
   const said = `${out.said}${await told(project, out.tell)}`
   return ok({ ok: true, journey: view(out.journey, out.keeper, false, project), said, ...(out.change ? { change: out.change } : {}) })
+}
+
+/** A call of a tool that acts on its caller's own step (`stepTools.ts`), answered; null for any other request. */
+async function callerStepRoute(method: string, path: string, query: URLSearchParams, body: Record<string, unknown> | null): Promise<Reply | null> {
+  if (path !== '/mcp' || method !== 'POST' || body?.method !== 'tools/call') return null
+  const params = (body.params ?? {}) as { name?: unknown; arguments?: unknown }
+  const name = typeof params.name === 'string' ? params.name : ''
+  if (!isCallerTool(name)) return null
+  const args = params.arguments && typeof params.arguments === 'object' && !Array.isArray(params.arguments) ? (params.arguments as Record<string, unknown>) : {}
+  return ok({ jsonrpc: '2.0', id: (body.id as number | string | undefined) ?? null, result: await callCallerTool(name, query, args) })
+}
+
+/** `tools/list` with the caller-step tools, for a conversation started for a step only (`callerTools`). */
+async function withCallerTools(reply: Reply | null, query: URLSearchParams): Promise<void> {
+  const result = (reply?.body as { result?: { tools?: unknown[] } } | null)?.result
+  if (!result || !Array.isArray(result.tools)) return
+  result.tools = [...result.tools, ...(await listedFor(query).catch(() => []))]
 }
 
 /** A call of a tool that asks the host (`ask` in `TOOLS`), answered; null for anything else, which `answerAt` answers. */

@@ -3,7 +3,9 @@ import { useState } from 'react'
 import { Button } from '@/components/ui/button.tsx'
 import { Input } from '@/components/ui/input.tsx'
 
-import { closeWithLine, dropWithLine, makeEpicOfIt, moveOutStep, putAwayChange, reopenStep, setAsideStep, takeBackChange } from '../journeys.ts'
+import { answerAsk, closeWithLine, dropWithLine, makeEpicOfIt, moveOutStep, putAwayChange, reopenStep, setAsideStep, takeBackChange } from '../journeys.ts'
+import { askOn } from '../asks.ts'
+import { planStepIds } from '../part.ts'
 import type { JourneyView, Step } from '../kinds.ts'
 import { LINE_MOST, asideOf, isAlone, markOf, type ChangeView } from '../life.ts'
 import { useReading } from './reading.tsx'
@@ -37,6 +39,28 @@ export function LifeLine({ step, index }: { step: Step; index: number }) {
         onClick={() => void (mark ? reopenStep(index) : setAsideStep(index, false))}
       >
         {mark ? 'Reopen' : 'Resume'}
+      </Button>
+    </p>
+  )
+}
+
+/**
+ * A step's conversation says it is done (`im_done`): its line, with Close (closed with that line) and Not yet.
+ * The same ask is the person's Inbox item; answered either way, it goes from both at once.
+ */
+export function AskLine({ index }: { index: number }) {
+  const { journey } = useReading()
+  if (!journey) return null
+  const ask = askOn(journey.asks, journey.slug, planStepIds(journey.steps)[index] ?? '')
+  if (!ask) return null
+  return (
+    <p data-ask={ask.id} className="mt-1 flex flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground @min-[26rem]/container:ml-[2.1rem]">
+      <span className="min-w-0 [overflow-wrap:anywhere]">Its conversation says it is done: {ask.line}</span>
+      <Button type="button" variant="outline" size="container" className="h-5 px-1.5 text-xs" aria-label={`Close step ${index + 1}`} title="Close it with that line. Reopen brings it back." onClick={() => void answerAsk(ask.id, 'close')}>
+        Close
+      </Button>
+      <Button type="button" variant="ghost" size="container" className="h-5 px-1.5 text-xs text-muted-foreground" aria-label={`Not yet: step ${index + 1} stays open`} title="It stays open, and its conversation is told." onClick={() => void answerAsk(ask.id, 'not-yet')}>
+        Not yet
       </Button>
     </p>
   )
@@ -85,7 +109,7 @@ export function LifeActions({ step, index, onDone }: { step: Step; index: number
         <Button type="button" variant="ghost" size="container" className={small} onClick={() => setMode('menu')}>
           cancel
         </Button>
-        {mode === 'drop' && <span className="w-full text-xs text-muted-foreground">It goes from the journey, and its conversation is told to stop and close.</span>}
+        {mode === 'drop' && <span className="w-full text-xs text-muted-foreground">It goes from the journey, and its conversation is stopped and told why.</span>}
       </form>
     )
   }

@@ -22,7 +22,7 @@ import { Prose } from './prose.tsx'
 import { aroundOf, useReading } from './reading.tsx'
 import { nextOf, statusOf, statusSaid, treeOf } from '../live/status.ts'
 import { lifeBadge } from '../life.ts'
-import { LifeActions, LifeLine } from './life.tsx'
+import { AskLine, LifeActions, LifeLine } from './life.tsx'
 
 /**
  * Where a step sits in the journey's tree and where its issue stands: "Next", what it is under and
@@ -380,6 +380,7 @@ export function StepBlock({
       {more && <LifeActions step={step} index={index} onDone={() => setMore(false)} />}
       <StepPlace index={index} />
       <LifeLine step={step} index={index} />
+      <AskLine index={index} />
       <StepStart index={index} />
       <StepGates step={step} />
 

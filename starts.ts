@@ -118,9 +118,12 @@ export function keepAsked(projectPath: string | null | undefined, slug: string, 
   }
 }
 
+/** What a start says: a title, a brief and (protocol 2.117.0) the step it is for, which the host records as the conversation's own. */
+export type StartBody = { title: string; brief: string; step?: { epic: string; id: string } }
+
 export interface StartAsk {
   /** Ask the host, for the conversation the token names, about the project the step is in. */
-  ask: (project: string, token: string, body: { title: string; brief: string }) => Promise<ServicesCallResult>
+  ask: (project: string, token: string, body: StartBody) => Promise<ServicesCallResult>
 }
 
 /** How this server asks; a test stands another in. `callService` of the protocol, with the project named. */
@@ -143,7 +146,7 @@ const asking = new Set<string>()
 export async function askToStart(
   at: { project: string; slug: string; step: string; position: number; title: string },
   token: string,
-  body: { title: string; brief: string },
+  body: StartBody,
   ask: StartAsk = START,
 ): Promise<string> {
   const what = `step ${at.position} of ${at.slug}, “${at.title}”`

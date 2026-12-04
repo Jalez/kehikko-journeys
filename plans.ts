@@ -5,7 +5,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { ID } from './manifest.ts'
 import { outcomesOf } from './src/doneWhen.ts'
 import { asideOf, markOf } from './src/life.ts'
-import { stepPart } from './src/part.ts'
+import { planStepIds } from './src/part.ts'
 
 /**
  * Publishing a journey's steps as the protocol's PLAN (2.21.0).
@@ -57,12 +57,9 @@ export function publishedPlan(record: unknown): Plan | null {
   const raw = (record as { steps?: unknown } | null)?.steps
   if (plan === null || !Array.isArray(raw)) return plan
   const steps = raw.filter((one): one is Record<string, unknown> => !!one && typeof one === 'object' && !Array.isArray(one))
-  const taken = new Set<string>()
+  const ids = planStepIds(steps)
   for (const [i, step] of steps.entries()) {
-    const wanted = stepPart(step) ?? `step-${i + 1}`
-    let id = wanted
-    for (let n = 2; taken.has(id); n += 1) id = `${wanted.slice(0, 76)}-${n}`
-    taken.add(id)
+    const id = ids[i]!
     const outcomes = outcomesOf(step)
     const mark = markOf(step)
     const aside = asideOf(step)

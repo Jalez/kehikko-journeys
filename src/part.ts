@@ -12,3 +12,19 @@ export function stepPart(step: unknown): string | null {
   const part = (step as { part?: unknown }).part
   return typeof part === 'string' && PART_ID.test(part) ? part : null
 }
+
+/**
+ * The id each step has in the published plan, in order: its part's id, else `step-<n>`, told apart the way
+ * `planOfJourney` tells them apart. What a host's `agent.tasks.start { step }`, its record of a step and a
+ * caller-step tool name a step by.
+ */
+export function planStepIds(steps: readonly object[]): string[] {
+  const taken = new Set<string>()
+  return steps.map((step, i) => {
+    const wanted = stepPart(step) ?? `step-${i + 1}`
+    let id = wanted
+    for (let n = 2; taken.has(id); n += 1) id = `${wanted.slice(0, 76)}-${n}`
+    taken.add(id)
+    return id
+  })
+}

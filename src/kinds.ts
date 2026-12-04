@@ -1,3 +1,4 @@
+import type { AskView } from './asks.ts'
 import type { TrackerMissing, TrackerRow, TrackerSource } from 'kehikot-module-protocol'
 
 import type { AskedToStart } from './asked.ts'
@@ -101,6 +102,8 @@ export interface JourneyView {
   alone?: boolean
   /** The moves and made epics of this journey that can be taken back, oldest first; absent when none. */
   changes?: ChangeView[]
+  /** Every open "I'm done" of the project (`asks.ts`), whichever journey it is on; absent when none. */
+  asks?: AskView[]
 }
 
 /** One row of `/api/journeys`: enough for a picker and nothing more. */
