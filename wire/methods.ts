@@ -126,6 +126,13 @@ export const SET_PARTS = required('asking a host to edit an epic’s list of par
 export const CALL_SERVICE = required('having another module’s service called through the host', ['services.call'])
 
 /**
+ * Whose turn one step is (protocol 2.119.0), asked by a section of a step's page (`src/section.ts`) and drawn
+ * there, never stored. Worked out by the host from the conversations and the tracker reading, which this app
+ * holds neither of. Not `steps.list`: the steps are this app's own.
+ */
+export const STEPS_STATUS = required('asking a host whose turn a step is', ['steps.status'])
+
+/**
  * The reference a host walks this app to when it means "the place where this
  * epic is divided into parts".
  *
