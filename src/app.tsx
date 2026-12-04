@@ -36,6 +36,7 @@ import { NO_PROJECT_SAID, NoJourneys, Trouble, UNHOSTED_SAID } from './view/nowh
 import { Picker } from './view/picker.tsx'
 import { Prose } from './view/prose.tsx'
 import { ReadingProvider } from './view/reading.tsx'
+import { Changes, StandsAlone } from './view/life.tsx'
 import { Boundary } from './view/boundary.tsx'
 import { GatesList } from './view/gates.tsx'
 import { StepBlock } from './view/step.tsx'
@@ -152,6 +153,8 @@ export function App() {
         pointed: state.pointed,
         openAddress: addressOpener(),
         starting: { can: canStart(), busy: startingStep() },
+        others: state.index.filter((one) => one.slug !== state.journey?.slug).map((one) => ({ slug: one.slug, title: one.title })),
+        ownChange: state.ownChange && state.ownChange.slug === state.journey?.slug ? state.ownChange.change : null,
       }}
     >
       <div data-kehikot-page className="mx-auto w-full max-w-[44rem] px-3 pt-3 pb-12 @min-[26rem]/container:px-4 @min-[26rem]/container:pt-4">
@@ -454,6 +457,7 @@ function Journey({
         </p>
       )}
       {meta.length > 0 && <p className="mt-2 text-[0.82rem] text-muted-foreground">{meta.join(' · ')}</p>}
+      <StandsAlone journey={journey} />
       {journey.callout && (
         <div className="mt-3 rounded-md border border-l-2 border-l-muted-foreground bg-card px-3 py-2 text-[0.95rem] leading-7">
           <Prose text={journey.callout} />
@@ -492,7 +496,9 @@ function Journey({
         selection={selection}
         framed={framed}
       />
-      {/* Every gate, including one that holds no step yet: a blocker recorded is a blocker shown. */}
+      {/* What can be taken back: below the steps, out of their way. */}
+      <Changes journey={journey} />
+            {/* Every gate, including one that holds no step yet: a blocker recorded is a blocker shown. */}
       {(journey.gates ?? []).length > 0 && (
         <>
           <Rubric>Gates</Rubric>

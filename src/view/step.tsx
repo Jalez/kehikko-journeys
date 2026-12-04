@@ -1,4 +1,4 @@
-import { Fragment } from 'react'
+import { Fragment, useState } from 'react'
 import { stepPart } from '../part.ts'
 import { sift } from 'kehikot-module-protocol/facets'
 
@@ -21,6 +21,8 @@ import { OtherRefs, StepGates } from './gates.tsx'
 import { Prose } from './prose.tsx'
 import { aroundOf, useReading } from './reading.tsx'
 import { nextOf, statusOf, statusSaid, treeOf } from '../live/status.ts'
+import { lifeBadge } from '../life.ts'
+import { LifeActions, LifeLine } from './life.tsx'
 
 /**
  * Where a step sits in the journey's tree and where its issue stands: "Next", what it is under and
@@ -208,6 +210,9 @@ export function StepBlock({
   const reading = useReading()
   const { live } = reading
   const around = aroundOf(reading)
+  /* The step's other presses (close, set aside, move, drop), folded under its "more" until asked for. */
+  const [more, setMore] = useState(false)
+  const life = lifeBadge(step)
   /* Only the refs that deliver the step make it done and stand under it as cards; prior art and
      related refs are said on a line of their own (`OtherRefs`). */
   const refs = delivering(step)
@@ -315,6 +320,12 @@ export function StepBlock({
             done
           </Badge>
         )}
+        {/* Closed with a line, or set aside: the person's word, in words; the line under the title says it whole. */}
+        {life && (
+          <Badge variant={life.word === 'closed' ? 'merged' : 'unseen'} data-life-badge={life.word} title={life.title}>
+            {life.word}
+          </Badge>
+        )}
         {where.undecided.length > 0 && (
           <Badge
             variant="unseen"
@@ -340,6 +351,18 @@ export function StepBlock({
             {reading.starting.busy === index + 1 ? 'asking…' : 'Start'}
           </Button>
         )}
+        <Button
+          type="button"
+          variant="ghost"
+          size="container"
+          className="text-muted-foreground"
+          data-more={index + 1}
+          aria-expanded={more}
+          aria-label={`${more ? 'Fewer' : 'More'} presses for step ${index + 1}: close, set aside, move, drop`}
+          onClick={() => setMore(!more)}
+        >
+          {more ? 'less' : 'more'}
+        </Button>
         {/* Editing is this app's, not the host's: the steps are here. It is
             offered whenever the plan is stored, framed or not. */}
         <Button
@@ -354,7 +377,9 @@ export function StepBlock({
         </Button>
       </div>
 
+      {more && <LifeActions step={step} index={index} onDone={() => setMore(false)} />}
       <StepPlace index={index} />
+      <LifeLine step={step} index={index} />
       <StepStart index={index} />
       <StepGates step={step} />
 

@@ -42,7 +42,7 @@ const STARTS_VERSION = 1
 const IGNORE = '*\n'
 
 /** Make the folder that is this computer's alone, ignored by git before anything is in it; or why not. */
-function localDir(root: string, module: string): { dir: string } | { why: string } {
+export function localDir(root: string, module: string): { dir: string } | { why: string } {
   const dir = join(module, LOCAL_FOLDER)
   if (existsSync(dir)) {
     const out = escapes(root, dir)

@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from 'node:fs'
 
 import { ID } from './manifest.ts'
 import { outcomesOf } from './src/doneWhen.ts'
+import { asideOf, markOf } from './src/life.ts'
 import { stepPart } from './src/part.ts'
 
 /**
@@ -45,7 +46,8 @@ export function publishedEpics(projectPath: string | null | undefined): Set<stri
 }
 
 /**
- * The protocol's plan of a record, with each step's outcomes (`doneWhen`, protocol 2.116.0) on it:
+ * The protocol's plan of a record, with each step's outcomes (`doneWhen`, protocol 2.116.0) and the
+ * person's done mark and set aside (`marked`, `aside`, 2.119.0) on it:
  * `planOfJourney` reads a record from before there were any. The ids are told apart the way it tells
  * them apart, so an outcome is on the step it was written on. A step that keeps none has no list, and
  * the plan is then exactly what it was.
@@ -62,8 +64,14 @@ export function publishedPlan(record: unknown): Plan | null {
     for (let n = 2; taken.has(id); n += 1) id = `${wanted.slice(0, 76)}-${n}`
     taken.add(id)
     const outcomes = outcomesOf(step)
-    const planned = outcomes.length ? plan.steps.find((one) => one.id === id) : undefined
-    if (planned) planned.doneWhen = outcomes
+    const mark = markOf(step)
+    const aside = asideOf(step)
+    const planned = outcomes.length || mark || aside ? plan.steps.find((one) => one.id === id) : undefined
+    if (!planned) continue
+    if (outcomes.length) planned.doneWhen = outcomes
+    /* The person's acts on a step (protocol 2.119.0), which the host reads for whose turn it is. */
+    if (mark) planned.marked = mark
+    if (aside) planned.aside = aside
   }
   return plan
 }

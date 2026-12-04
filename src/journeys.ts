@@ -39,6 +39,7 @@ import { doneOf } from './tree.ts'
 import { pickedState } from './refs.ts'
 import { bounded, firstShown, samePick, togglePick } from './refs.ts'
 import { get, post, standIn, standingIn as projectStanding } from './store/api.ts'
+import type { ChangeView } from './life.ts'
 import { treeOf } from './tree.ts'
 import type { Pointing } from '../wire/pointing.ts'
 import { follower, streamFor } from './following.ts'
@@ -291,6 +292,12 @@ export interface State {
   starting: string | null
   /** What the last Start was answered with, and which step it was on: said whole on that step, since a footer clips it. */
   startSaid: { key: string; text: string } | null
+  /**
+   * The move or made epic this page's person just made, offered once with its Take back (`src/life.ts`):
+   * it goes at their next press of a step's life, when they put it away or take it back, or when the
+   * canvas moves to another journey. An agent's changes are on the journey itself (`journey.changes`).
+   */
+  ownChange: { slug: string; change: ChangeView } | null
 }
 
 let state: State = {
@@ -331,6 +338,7 @@ let state: State = {
   footed: false,
   starting: null,
   startSaid: null,
+  ownChange: null,
 }
 
 const listeners = new Set<() => void>()
@@ -1209,6 +1217,102 @@ async function movingStep(index: number, by: -1 | 1): Promise<void> {
     journey: out.journey,
     said: asked?.said === 'declined' ? `${out.said ?? 'moved'} Its part was not moved in the epic’s list: ${asked.why}` : (out.said ?? 'moved'),
   })
+}
+
+/* ------------------------------------------------------------------ *
+ * A step's life, from the page (`life.ts` beside `doors.ts` writes it)
+ *
+ * Close with a line and Reopen, Set aside and Resume, Move out (to another journey, or to stand alone),
+ * Drop with a line, and Make an epic of a standalone step. Each is one press, one write, and the line
+ * under the page says what came of it, including whether the step's conversation was told. Nothing here
+ * moves the view: the journey the store answers with is set in place of the one on screen.
+ * ------------------------------------------------------------------ */
+
+type Lived = Wrote & { change?: ChangeView }
+
+async function living(path: string, index: number | null, body: Record<string, unknown>): Promise<boolean> {
+  const being = state.journey
+  const step = index === null ? undefined : being?.steps[index]
+  if (!being || (index !== null && !step)) return false
+  const id = step ? stepPart(step) : null
+  let out: Lived
+  try {
+    out = await post<Lived>(path, { slug: being.slug, ...(index === null ? {} : id ? { step: id } : { position: index + 1 }), ...body })
+  } catch {
+    out = { ok: false, error: 'This app could not reach its own store, so nothing was changed.' }
+  }
+  if (!out.ok || !out.journey) {
+    say(out.error ?? 'nothing was changed')
+    return false
+  }
+  report(being.slug)
+  if (state.journey !== being) return true
+  let said = out.said ?? 'kept'
+  let now = out.journey
+  /* A step moved out takes its part out of the epic's list, where the host keeps it, as removing it does. */
+  if (path === '/api/step/move-out' && id && (now.listed ?? []).some((part) => part.id === id)) {
+    const asked = await askParts(being.slug, { remove: { id } })
+    if (asked.said === 'done' || asked.said === 'gone') {
+      now = { ...now, listed: (now.listed ?? []).filter((part) => part.id !== id) }
+      said = said.replace(/ Its part \([^)]*\) is still listed in [^:]*: the host keeps that list, and a part is removed there\./, '')
+    } else if (asked.said === 'declined') said = `${said} The host did not remove its part. ${asked.why}`
+    if (state.journey !== being) return true
+  }
+  set({
+    journey: now,
+    said,
+    ownChange: out.change ? { slug: being.slug, change: out.change } : null,
+    ...(index !== null && path !== '/api/step/aside' && path !== '/api/step/close' && path !== '/api/step/reopen' ? { editing: -1 } : {}),
+  })
+  void fill()
+  return true
+}
+
+/** Close the step at a zero-based position with a line. True when it was kept. */
+export function closeWithLine(index: number, says: string): Promise<boolean> {
+  return whileWriting(() => living('/api/step/close', index, { says }))
+}
+
+/** Reopen a closed step. */
+export function reopenStep(index: number): Promise<boolean> {
+  return whileWriting(() => living('/api/step/reopen', index, {}))
+}
+
+/** Set a step aside, or resume it. */
+export function setAsideStep(index: number, aside: boolean): Promise<boolean> {
+  return whileWriting(() => living('/api/step/aside', index, { aside }))
+}
+
+/** Move a step out of this journey: to another (`to`), or to stand alone. */
+export function moveOutStep(index: number, to: { slug: string } | { alone: true }): Promise<boolean> {
+  return whileWriting(() => living('/api/step/move-out', index, 'alone' in to ? { alone: true } : { to: to.slug }))
+}
+
+/** Drop a step with a line. */
+export function dropWithLine(index: number, says: string): Promise<boolean> {
+  return whileWriting(() => living('/api/step/drop', index, { says }))
+}
+
+/** Make an epic of the standalone step this journey is. */
+export function makeEpicOfIt(): Promise<boolean> {
+  return whileWriting(() => living('/api/journey/epic', null, {}))
+}
+
+/** Take back one change (a move, or a made epic) while nothing has happened since. */
+export function takeBackChange(id: string): Promise<boolean> {
+  return whileWriting(() => living('/api/change/take-back', null, { change: id }))
+}
+
+/** Put a change away: it is no longer offered. The person's own goes from the view at once. */
+export async function putAwayChange(id: string): Promise<void> {
+  const being = state.journey
+  const own = state.ownChange?.change.id === id
+  if (being) set({ ownChange: own ? null : state.ownChange, journey: { ...being, changes: (being.changes ?? []).map((one) => (one.id === id ? { ...one, seen: true } : one)) } })
+  try {
+    await post('/api/change/put-away', { change: id })
+  } catch {
+    /* Offered again on the next read; nothing is lost. */
+  }
 }
 
 /* ------------------------------------------------------------------ *
