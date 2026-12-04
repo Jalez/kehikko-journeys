@@ -27,6 +27,8 @@ import { answerAsk, asksOf } from './asks.ts'
 import { callCallerTool, isCallerTool, listedFor } from './stepTools.ts'
 import { asideOf, isAlone, markOf } from './src/life.ts'
 import { briefOf } from './src/brief.ts'
+import { changeKinds, isKindsChange, kindsChanges, readKinds, takeBackKinds } from './kindsStore.ts'
+import { kindEditIn } from './src/workKinds.ts'
 import { ASKED_CAME, type AskedToStart } from './src/asked.ts'
 import { changeIn, changeOutcome, replaceOutcomes } from './src/doneWhen.ts'
 
@@ -288,7 +290,13 @@ export function writeTicketFor(projectPath: string | null | undefined): string |
  * built in response to. The browser draws the answer; it does not reach one.
  */
 function view(journey: Journey, keeper: Keeper, unsettled = false, project?: string | null) {
-  return { ...viewed(journey, keeper, unsettled, project), ...startsOf(journey, project), ...changesOn(journey, project), ...asksIn(project) }
+  return { ...viewed(journey, keeper, unsettled, project), ...startsOf(journey, project), ...changesOn(journey, project), ...asksIn(project), ...kindsOn(project) }
+}
+
+/** The project's kinds of work (`kindsStore.ts`), which a Start on the page tells its step's conversation. */
+function kindsOn(project: string | null | undefined): { workKinds?: ReturnType<typeof readKinds>['kinds'] } {
+  if (project === undefined || project === null) return {}
+  return { workKinds: readKinds(project).kinds }
 }
 
 /** Every open "I'm done" of the project (`asks.ts`): the page reports them to the Inbox and draws Close and Not yet on their steps. Absent when none. */
@@ -491,6 +499,8 @@ function setStep(
     at = where.position && where.position <= journey.steps.length ? where.position - 1 : journey.steps.length
   }
 
+  const unkind = kindRefused(project, given.kind)
+  if (unkind) return { ok: false, error: unkind }
   const into = stepInto(journey, keeperIn(store, slug), at, step, given)
   if (!into.ok) return into
   const circle = cycleSaid(into.record.steps)
@@ -545,6 +555,10 @@ function stepInto(
       if (!known) return { ok: false, error: `“${given.under}” is not the id of another step of this journey, so nothing can be under it. The step was not written.` }
       parsed.under = given.under
     }
+  }
+  if (given.kind !== undefined) {
+    if (given.kind === null) delete parsed.kind
+    else parsed.kind = given.kind
   }
   if (given.phase !== undefined) {
     if (given.phase === null) delete parsed.phase
@@ -673,7 +687,7 @@ function setOutcome(
 }
 
 /** What a step's patch may name. A field left out stays as it was. */
-const PATCHABLE = ['title', 'body', 'refs', 'notes', 'part', 'under', 'phase', 'issue', 'blockedBy', 'roles', 'doneWhen'] as const
+const PATCHABLE = ['title', 'body', 'refs', 'notes', 'part', 'under', 'phase', 'issue', 'blockedBy', 'roles', 'doneWhen', 'kind'] as const
 
 /** One step's change on `patch_step`: the fields it names, and nothing it left out. */
 interface StepPatch {
@@ -748,6 +762,8 @@ function patchSteps(
     if (keeper.by === 'journeys' && patch.given.part !== undefined) {
       return refuse(i, patch, '`part` is not taken here: this app keeps this epic’s list of parts for a host that does not, so a step is its own part.')
     }
+    const unkind = kindRefused(project, patch.given.kind)
+    if (unkind) return refuse(i, patch, unkind)
     const before = record.steps[at]!
     const out = stepInto(record, keeper, at, { title: before.title, body: before.body, refs: before.refs, notes: before.notes, ...patch.fields }, patch.given)
     if (!out.ok) return refuse(i, patch, out.error)
@@ -1225,7 +1241,7 @@ function gatesSaid(journey: Journey): string {
  * ------------------------------------------------------------------ */
 
 /** The sentences of a journey that are one string each. */
-const PROSE = ['title', 'lede', 'callout', 'missing', 'goal', 'measure', 'appetite'] as const
+const PROSE = ['title', 'lede', 'callout', 'missing', 'goal', 'measure', 'appetite', 'kind', 'keeps'] as const
 /** Its lists of sentences. */
 const LISTS = ['exists', 'open', 'rabbitHoles', 'noGos'] as const
 /** Everything `setProse` writes, in the order it is said back. */
@@ -1247,6 +1263,8 @@ interface ProseSaid {
   goal?: string
   measure?: string
   appetite?: string
+  kind?: string
+  keeps?: string
   exists?: string[]
   open?: string[]
   rabbitHoles?: string[]
@@ -1427,6 +1445,11 @@ function setProse(
   const next: Journey = { ...journey }
   const removed: string[] = []
   for (const key of PROSE) if (said[key] !== undefined) next[key] = said[key]
+  /* The kind its steps are made as, and what every step keeps to (#75): "" takes either off. A kind is one the table has. */
+  if (next.kind === '') delete next.kind
+  if (next.keeps === '') delete next.keeps
+  const unkind = said.kind ? kindRefused(project, said.kind) : null
+  if (unkind) return { ok: false, error: unkind.replace('The step was not written.', 'Nothing was written.') }
   for (const key of LISTS) if (said[key] !== undefined) next[key] = said[key]
   if (said.headings !== undefined) {
     const had = [...(journey.headings ?? [])]
@@ -1590,7 +1613,17 @@ function given(bag: Record<string, unknown>): Given {
   if (Object.hasOwn(bag, 'roles') && bag.roles !== undefined) out.roles = rolesIn(bag.roles)
   /* Done when (`src/doneWhen.ts`): left out, it stays; [] clears. As it was sent: what does not fit is refused, never clipped. */
   if (Object.hasOwn(bag, 'doneWhen') && bag.doneWhen !== undefined) out.doneWhen = bag.doneWhen
+  /* Its kind of work (#75): left out, it stays; "" takes it off. Checked against the project's table where it is written. */
+  if (Object.hasOwn(bag, 'kind') && bag.kind !== undefined) out.kind = str(bag.kind, 40) || null
   return out
+}
+
+/** Why a step cannot be made as the kind it names: the project's table has no such kind. Null when it can, or names none. */
+function kindRefused(project: string | null, kind: string | null | undefined): string | null {
+  if (typeof kind !== 'string') return null
+  const kinds = readKinds(project).kinds
+  if (kinds.some((one) => one.id === kind)) return null
+  return `“${kind}” is not a kind of work here. The kinds, by id: ${kinds.map((one) => `${one.id} (${one.name})`).join(', ') || 'none'}; \`list_kinds\` lists them. The step was not written.`
 }
 
 /** `roles` as a caller sent it: `{ ref: role }`, bounded; anything that is not an object is no roles. */
@@ -1620,6 +1653,8 @@ interface Given {
   roles?: Record<string, string>
   /** The whole list of outcomes, as a caller sent it; [] clears. */
   doneWhen?: unknown
+  /** The kind of work it is made as, by id (`src/workKinds.ts`); null takes it off, and it is its epic's again. */
+  kind?: string | null
 }
 
 /**
@@ -1787,6 +1822,7 @@ const PATCH_FIELDS = {
   part: { type: 'string', description: 'Where the host keeps the list of parts: the id of the part this step, now in none, is the step of.' },
   under: { type: 'string', description: 'The id of the objective this step is a prerequisite of. "" puts it directly under the goal.' },
   phase: { type: 'string', description: 'The id of the journey’s phase this step is in. "" clears it, and a leaf is then in its objective’s.' },
+  kind: { type: 'string', description: 'The kind of work this step is made as, by id from `list_kinds`: starting it tells its conversation that kind’s words and Done when. "" takes it off, and it is its epic’s kind again.' },
   issue: { type: 'string', description: 'The tracker issue that delivers this step, also added to `refs`. "" forgets it.' },
   blockedBy: { type: 'array', items: { type: 'string' }, description: 'The ids of the gates that hold this step; the whole list. [] clears it.' },
   roles: {
@@ -1828,6 +1864,17 @@ async function living(
   const out = act(at.project, at.slug, at.where)
   if (!out.ok) return out.error
   return `${out.said}${await told(at.project, out.tell)}${await stopped(at.project, token, out.stop)}${out.change ? ` The change is ${out.change.id}.` : ''}`
+}
+
+/** One edit of the kinds of work by an agent, said: what it did and the change `take_back` takes back. */
+function kindsEdited(args: Record<string, unknown>, edit: Record<string, unknown>): string {
+  const named = projectArg(args.project)
+  if ('error' in named) return named.error
+  const read = kindEditIn(edit)
+  if (typeof read === 'string') return `${read} Nothing was changed.`
+  const out = changeKinds(named.project, read, 'agent')
+  if (!out.ok) return out.error
+  return out.change ? `${out.said} The person sees it with Take back; \`take_back\` with change ${out.change.id} takes it back while nobody has edited the kinds since.` : out.said
 }
 
 const TOOLS: Record<string, { description: string; schema: object; annotations: Annotations; run: ToolCall; ask?: AskingCall }> = {
@@ -1983,6 +2030,8 @@ const TOOLS: Record<string, { description: string; schema: object; annotations: 
         goal: { type: 'string', description: 'The goal, in one sentence: what is true for the user when this journey is done. "" clears it.' },
         measure: { type: 'string', description: 'How we will know the goal is met. "" clears it.' },
         appetite: { type: 'string', description: 'How much time this journey is worth, e.g. "two weeks". "" clears it.' },
+        kind: { type: 'string', description: 'The kind of work this epic’s steps are made as, by id from `list_kinds`; a step’s own `kind` wins. "" clears it.' },
+        keeps: { type: 'string', description: 'Words every step of this epic keeps to, told to each step’s conversation when it starts (for an endless epic, such as one for a colleague’s merge requests). "" clears it.' },
         rabbitHoles: { type: 'array', items: { type: 'string' }, description: 'Known traps to stay out of, one sentence each; the whole list. [] clears it.' },
         noGos: { type: 'array', items: { type: 'string' }, description: 'What this journey will not do, one sentence each; the whole list. [] clears it.' },
         exists: { type: 'array', items: { type: 'string' }, description: 'What already exists, one sentence each; the whole list. [] clears it.' },
@@ -2078,6 +2127,7 @@ const TOOLS: Record<string, { description: string; schema: object; annotations: 
         name: { type: 'string', description: 'Where this app keeps the list of parts: what the step’s part is called. Omit to leave it; "" for the title.' },
         under: { type: 'string', description: 'The id of the step (an intermediate objective) this step is a prerequisite of. Omit to leave it; "" puts it directly under the goal.' },
         phase: { type: 'string', description: 'The id of the journey’s phase this step is in, from `get_journey`. Omit to leave it; "" clears it, and a leaf is then in its objective’s.' },
+        kind: { type: 'string', description: 'The kind of work this step is made as, by id from `list_kinds`: starting it tells its conversation that kind’s words and Done when. Omit to leave it; "" takes it off.' },
         issue: { type: 'string', description: 'The tracker issue that delivers this step, e.g. "#41" or "gh#41"; also added to `refs`. Omit to leave it; "" forgets it.' },
         blockedBy: { type: 'array', items: { type: 'string' }, description: 'The ids of the gates that hold this step, from `get_journey` or `set_gate`; the whole list. Omit to leave it; [] clears it.' },
         roles: {
@@ -2422,8 +2472,93 @@ const TOOLS: Record<string, { description: string; schema: object; annotations: 
     run(args) {
       const named = projectArg(args.project)
       if ('error' in named) return named.error
-      const out = takeBack(named.project, str(args.change, 40), null)
+      const id = str(args.change, 40)
+      /* An edit of the kinds of work is taken back where the kinds are kept. */
+      const out = isKindsChange(named.project, id) ? takeBackKinds(named.project, id) : takeBack(named.project, id, null)
       return out.ok ? out.said : out.error
+    },
+  },
+
+  list_kinds: {
+    description:
+      'The project’s kinds of work, in order: each a name, the words a step’s conversation is told first, and the Done when a step of ' +
+      'that kind is done by when it has none of its own. A step names its kind by id (`kind` on `set_step` or `patch_step`); an epic can name ' +
+      'the kind its steps are made as, and words every step keeps to (`kind` and `keeps` on `set_journey`). Starting a step tells its ' +
+      'conversation its kind’s words and Done when. Also lists the edits of the kinds that `take_back` takes back.',
+    schema: {
+      type: 'object',
+      properties: { project: { type: 'string', description: 'Absolute path of the project folder' } },
+      required: ['project'],
+    },
+    annotations: { title: 'List kinds of work', readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    run(args) {
+      const named = projectArg(args.project)
+      if ('error' in named) return named.error
+      const read = readKinds(named.project)
+      const lines = read.kinds.map((kind, i) => `${i + 1}. ${kind.id}\t${kind.name}${kind.doneWhen.length ? `\tDone when: ${kind.doneWhen.join('; ')}` : ''}${kind.words ? `\n   words: ${kind.words}` : ''}`)
+      const changes = kindsChanges(named.project).map((one) => `  change ${one.id}\t${one.said} (take_back takes it back while nobody has edited the kinds since)`)
+      return [
+        read.kept ? 'KINDS OF WORK (this project’s own table):' : 'KINDS OF WORK (the four Journeys ships; nobody has edited them here yet):',
+        ...lines,
+        ...(read.trouble ? [`Note: ${read.trouble}`] : []),
+        ...(changes.length ? ['', 'EDITS THAT CAN BE TAKEN BACK:', ...changes] : []),
+      ].join('\n')
+    },
+  },
+
+  set_kind: {
+    description:
+      'Add a kind of work, or change one by its `id`: its `name`, the `words` a step’s conversation is told first, and `doneWhen`, the ' +
+      'outcomes a step of this kind is done by when it has none of its own. A field you leave out of a change stays as it was. The person ' +
+      'sees your edit in Settings › Kinds with Take back; the answer names the change for `take_back`. Write the kinds the person asked ' +
+      'for: they are how this project’s work is done.',
+    schema: {
+      type: 'object',
+      properties: {
+        project: { type: 'string', description: 'Absolute path of the project folder' },
+        id: { type: 'string', description: 'The kind to change, from `list_kinds`. Leave out to add one.' },
+        name: { type: 'string', description: 'What it is called, one line' },
+        words: { type: 'string', description: 'What a step’s conversation of this kind is told first' },
+        doneWhen: { type: 'array', items: { type: 'string' }, description: 'The default Done when, one line each; the whole list' },
+      },
+      required: ['project', 'name'],
+    },
+    annotations: { title: 'Write a kind of work', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    run(args) {
+      return kindsEdited(args, { set: { id: args.id, name: args.name, words: args.words, doneWhen: args.doneWhen } })
+    },
+  },
+
+  remove_kind: {
+    description: 'Remove a kind of work by its `id`. Steps that named it are of no kind until given another. The person sees it with Take back.',
+    schema: {
+      type: 'object',
+      properties: {
+        project: { type: 'string', description: 'Absolute path of the project folder' },
+        id: { type: 'string', description: 'The kind, from `list_kinds`' },
+      },
+      required: ['project', 'id'],
+    },
+    annotations: { title: 'Remove a kind of work', readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+    run(args) {
+      return kindsEdited(args, { remove: args.id })
+    },
+  },
+
+  move_kind: {
+    description: 'Move a kind of work one place up (`by: -1`) or down (`by: 1`) in the list. The person sees it with Take back.',
+    schema: {
+      type: 'object',
+      properties: {
+        project: { type: 'string', description: 'Absolute path of the project folder' },
+        id: { type: 'string', description: 'The kind, from `list_kinds`' },
+        by: { type: 'number', enum: [-1, 1], description: '-1 up, 1 down' },
+      },
+      required: ['project', 'id', 'by'],
+    },
+    annotations: { title: 'Move a kind of work', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    run(args) {
+      return kindsEdited(args, { move: args.id, by: args.by })
     },
   },
 
@@ -2623,7 +2758,7 @@ const TOOLS: Record<string, { description: string; schema: object; annotations: 
           + 'The person can press Start on the step instead.'
         )
       }
-      const built = briefOf(journey, at)
+      const built = briefOf(journey, at, readKinds(named.project).kinds)
       if (!built) return `There is nothing to say of step ${at + 1} of ${slug}. Nothing was asked.`
       const said = await askToStart(
         { project: named.project, slug, step: stepPart(step) ?? '', position: at + 1, title: step.title },
@@ -3093,6 +3228,15 @@ export function answerAt(
     })
   }
 
+  /* The project's kinds of work (`kindsStore.ts`), for Settings › Kinds: the table, whether it is the project's own
+     file yet, why a file will not read, and the edits that can be taken back. */
+  if (path === '/api/kinds' && method === 'GET') {
+    const project = str(query.get('project'), MAX_PROJECT)
+    const nothing = nothingToReadIn(held(project))
+    if (nothing) return bad(nothing, 409)
+    return ok({ ok: true, ...readKinds(project), changes: kindsChanges(project) })
+  }
+
   if (path === '/api/journey' && method === 'GET') {
     const slug = str(query.get('slug'), MAX_SLUG)
     /* Refused the same way whether or not the journey exists. A refusal that
@@ -3128,6 +3272,26 @@ export function answerAt(
     if (refused) return refused
     const project = str(body.project, MAX_PROJECT)
     const slug = str(body.slug, MAX_SLUG)
+
+    /* The kind this epic's steps are made as and what every step keeps to, from Settings › Kinds: `set_journey`'s own writer. */
+    if (path === '/api/journey/kind') {
+      const out = setProse(project, slug, { kind: str(body.kind, 40), keeps: str(body.keeps, MAX_BODY) })
+      if (!out.ok) return bad(out.error, out.status)
+      const said = out.changed.length ? `Kept this epic’s kind of work.${out.said}` : 'This epic says that already.'
+      return ok({ ok: true, journey: view(out.journey, out.keeper, false, project), said })
+    }
+
+    /* One edit of the kinds of work, or its Take back, from Settings › Kinds. */
+    if (path === '/api/kinds' || path === '/api/kinds/take-back') {
+      let out: ReturnType<typeof changeKinds>
+      if (path === '/api/kinds') {
+        const edit = kindEditIn(body.edit)
+        if (typeof edit === 'string') return bad(`${edit} Nothing was changed.`)
+        out = changeKinds(project, edit, 'person')
+      } else out = takeBackKinds(project, str(body.change, 40))
+      if (!out.ok) return bad(out.error, out.status)
+      return ok({ ok: true, kinds: out.kinds, said: out.said, changes: kindsChanges(project), ...(out.change ? { change: out.change } : {}) })
+    }
 
     if (path === '/api/step') {
       const out = setStep(

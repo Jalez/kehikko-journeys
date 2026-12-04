@@ -1,0 +1,38 @@
+{
+  "dataVersion": 1,
+  "kinds": [
+    {
+      "id": "development",
+      "name": "Development",
+      "words": "Build what the step describes. Work on a branch of your own, keep the change small enough to review, and open a merge request when it is ready.",
+      "doneWhen": [
+        "The change is merged",
+        "Its tests pass"
+      ]
+    },
+    {
+      "id": "review",
+      "name": "Review",
+      "words": "Review the change the step names. Read it whole, run it where you can, and leave your findings on the change itself. Do not change its code yourself.",
+      "doneWhen": [
+        "The review is left on the change"
+      ]
+    },
+    {
+      "id": "ci-fix",
+      "name": "CI fix",
+      "words": "Make the failing pipeline pass. Find why it fails first and say it in a sentence; fix the cause, not the test.",
+      "doneWhen": [
+        "The pipeline passes"
+      ]
+    },
+    {
+      "id": "investigation",
+      "name": "Investigation",
+      "words": "Find out what the step asks and write down what you found, with where you looked. Change no code unless the person asks.",
+      "doneWhen": [
+        "What was found is written down"
+      ]
+    }
+  ]
+}

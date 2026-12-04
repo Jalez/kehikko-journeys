@@ -5,6 +5,7 @@ import type { AskedToStart } from './asked.ts'
 import type { Gate, RefRole } from './gates.ts'
 import type { ChangeView } from './life.ts'
 import type { Also } from './shared.ts'
+import type { WorkKind } from './workKinds.ts'
 
 /**
  * The shapes this app's own server answers with.
@@ -42,6 +43,8 @@ export interface Step {
   /** Closed with a line by a person, and set aside (`life.ts`); read with `markOf` and `asideOf`. */
   marked?: unknown
   aside?: unknown
+  /** The kind of work it is made as, by id (`workKinds.ts`); absent: its epic's, or none. */
+  kind?: string
 }
 
 /**
@@ -104,6 +107,11 @@ export interface JourneyView {
   changes?: ChangeView[]
   /** Every open "I'm done" of the project (`asks.ts`), whichever journey it is on; absent when none. */
   asks?: AskView[]
+  /** The project's kinds of work (`workKinds.ts`), in their order; absent from a server older than kinds. */
+  workKinds?: WorkKind[]
+  /** The kind this epic's steps are made as, by id, and the words every step of it keeps to (#75). */
+  kind?: string
+  keeps?: string
 }
 
 /** One row of `/api/journeys`: enough for a picker and nothing more. */

@@ -2,6 +2,7 @@ import { vouchHost, type Before } from 'kehikot-module-protocol/serve'
 
 import { stepOfPart } from './parts.ts'
 import { resolveProject } from './project.ts'
+import { readKinds } from './kindsStore.ts'
 import { briefOf } from './src/brief.ts'
 import { held, isSlug, journeyIn, planOf } from './store.ts'
 
@@ -58,7 +59,7 @@ export function briefDoor(options: BriefDoorOptions = {}): Before {
     if (!journey) return json({ ok: false, error: `no journey "${epic}" in that project` }, 404)
     if (planOf(journey).kind === 'elsewhere') return json({ ok: false, error: `${epic}'s steps are kept somewhere this app cannot read` }, 404)
     const index = stepOfPart(journey, step)
-    const built = index >= 0 ? briefOf(journey, index) : null
+    const built = index >= 0 ? briefOf(journey, index, readKinds(at.path).kinds) : null
     if (!built) return json({ ok: false, error: `"${step.slice(0, 60)}" names no step of ${epic}` }, 404)
     return json({ title: built.title, brief: built.brief })
   }

@@ -48,6 +48,7 @@ import type { Pointing } from '../wire/pointing.ts'
 import { follower, streamFor } from './following.ts'
 import { repainter } from './repaint.ts'
 import type { Shown } from './section.ts'
+import type { KindEdit, WorkKind } from './workKinds.ts'
 import type { Work, WorkJob } from './kinds.ts'
 
 /**
@@ -309,6 +310,11 @@ export interface State {
   section: Shown | null
   /** Whose turn the section's step is (`steps.status`, protocol 2.119.0), as the host last said; null while unsaid or when it cannot say. */
   status: StepStatus | null
+  /**
+   * Settings › Kinds (#75): the project's kinds of work as `/api/kinds` last answered, while the panel is open;
+   * null while it is closed. `own` is the edit the person just made here, offered once with its Take back.
+   */
+  kinds: { kinds: WorkKind[]; kept: boolean; trouble: string | null; changes: ChangeView[]; own: ChangeView | null } | null
 }
 
 let state: State = {
@@ -352,6 +358,7 @@ let state: State = {
   ownChange: null,
   section: null,
   status: null,
+  kinds: null,
 }
 
 const listeners = new Set<() => void>()
@@ -1363,6 +1370,82 @@ export function answerAsk(id: string, answer: 'close' | 'not-yet'): Promise<bool
   return whileWriting(() => living(answer === 'close' ? '/api/ask/close' : '/api/ask/not-yet', null, { ask: id }))
 }
 
+/* ------------------------------------------------------------------ *
+ * Settings › Kinds (#75)
+ *
+ * The project's kinds of work, read when the panel opens and written one edit at a time through this
+ * app's own store (`kindsStore.ts`), which keeps each edit with its Take back. The table the journey
+ * was read with (`journey.workKinds`, what a Start tells) is replaced by what each edit answers, so a
+ * Start right after an edit says the edited words.
+ * ------------------------------------------------------------------ */
+
+type KindsAnswer = { ok: boolean; error?: string; kinds?: WorkKind[]; kept?: boolean; trouble?: string | null; changes?: ChangeView[]; said?: string; change?: ChangeView }
+
+/** Open Settings › Kinds (reading the table), or close it. */
+export async function showKinds(open: boolean): Promise<void> {
+  if (!open) return set({ kinds: null })
+  let out: KindsAnswer
+  try {
+    out = await get<KindsAnswer>('/api/kinds')
+  } catch {
+    out = { ok: false, error: 'This app could not reach its own store, so the kinds cannot be shown.' }
+  }
+  if (!out.ok || !out.kinds) return say(out.error ?? 'The kinds could not be read.')
+  set({ kinds: { kinds: out.kinds, kept: out.kept === true, trouble: out.trouble ?? null, changes: out.changes ?? [], own: null } })
+}
+
+async function kindsWrote(path: string, body: Record<string, unknown>): Promise<boolean> {
+  const out = await post<KindsAnswer>(path, body)
+  if (!out.ok || !out.kinds) {
+    say(out.error ?? 'nothing was changed')
+    return false
+  }
+  const kinds = out.kinds
+  set({
+    said: out.said ?? 'kept',
+    kinds: { kinds, kept: true, trouble: null, changes: out.changes ?? [], own: out.change ?? null },
+    ...(state.journey ? { journey: { ...state.journey, workKinds: kinds } } : {}),
+  })
+  return true
+}
+
+/** One edit of the kinds of work, from the panel. True when it was kept. */
+export function editKinds(edit: KindEdit): Promise<boolean> {
+  return whileWriting(() => kindsWrote('/api/kinds', { edit }))
+}
+
+/** Take back one edit of the kinds, the person's own or an agent's. */
+export function takeBackKinds(change: string): Promise<boolean> {
+  return whileWriting(() => kindsWrote('/api/kinds/take-back', { change }))
+}
+
+/** Put an agent's edit of the kinds away: it stays as it is, and goes from the view at once. */
+export async function putAwayKinds(change: string): Promise<void> {
+  const held = state.kinds
+  if (held) set({ kinds: { ...held, own: held.own?.id === change ? null : held.own, changes: held.changes.map((one) => (one.id === change ? { ...one, seen: true } : one)) } })
+  try {
+    await post('/api/change/put-away', { change })
+  } catch {
+    /* Offered again on the next read; nothing is lost. */
+  }
+}
+
+/** The kind this epic's steps are made as (empty: none), and the words every step keeps to, from the panel. */
+export function setEpicKind(kind: string, keeps: string): Promise<boolean> {
+  return whileWriting(async () => {
+    const being = state.journey
+    if (!being) return false
+    const out = await post<Wrote>('/api/journey/kind', { slug: being.slug, kind, keeps })
+    if (!out.ok || !out.journey) {
+      say(out.error ?? 'nothing was changed')
+      return false
+    }
+    report(being.slug)
+    if (state.journey?.slug === being.slug) set({ journey: out.journey, said: out.said || 'kept' })
+    return true
+  })
+}
+
 /** Make an epic of the standalone step this journey is. */
 export function makeEpicOfIt(): Promise<boolean> {
   return whileWriting(() => living('/api/journey/epic', null, {}))
@@ -1516,7 +1599,7 @@ export function startStep(index: number): string | undefined {
   /* The host files what is started under the epic IT stands on. */
   if (state.scope === 'project' || state.epic !== being.slug) return no(`Open the epic ${being.slug} first: what is started is kept under the epic that is open.`)
   if (state.starting !== null) return no('Nothing more was asked: a step is being asked for already.')
-  const built = briefOf(being, index)
+  const built = briefOf(being, index, being.workKinds ?? [])
   if (!built) return no('There is nothing to say of that step, so nothing was asked.')
   /* The step it is for (protocol 2.117.0): the host records it, which is what gives the conversation its own step's tools. */
   const asking = host.request(CALL_SERVICE, { service: AGENT_TASKS, op: 'start', body: { title: built.title, brief: built.brief, step: { epic: being.slug, id: planStepIds(being.steps)[index]! } } })
@@ -2996,7 +3079,7 @@ function context({ epic: named, projectPath: project, projectId: id, selection: 
        from the new one. A journey left on screen while its replacement is in
        flight is the previous project's material under the current project's
        name, which is a worse half-second than an empty container. */
-    set({ index: [], journey: null, live: null, withheld: null, readFailed: null, said: '' })
+    set({ index: [], journey: null, live: null, withheld: null, readFailed: null, said: '', kinds: null })
     announce()
     void standIn(project)
       .then(async (issued) => {
