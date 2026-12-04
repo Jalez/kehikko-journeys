@@ -1,7 +1,9 @@
+import type { AskView } from './asks.ts'
 import type { TrackerMissing, TrackerRow, TrackerSource } from 'kehikot-module-protocol'
 
 import type { AskedToStart } from './asked.ts'
 import type { Gate, RefRole } from './gates.ts'
+import type { ChangeView } from './life.ts'
 import type { Also } from './shared.ts'
 
 /**
@@ -37,6 +39,9 @@ export interface Step {
   roles?: Record<string, Exclude<RefRole, 'delivers'>>
   /** What it is done by, as the record has it; read with `outcomesOf` (`doneWhen.ts`). */
   doneWhen?: unknown
+  /** Closed with a line by a person, and set aside (`life.ts`); read with `markOf` and `asideOf`. */
+  marked?: unknown
+  aside?: unknown
 }
 
 /**
@@ -93,6 +98,12 @@ export interface JourneyView {
   goal?: string
   /** When a step was last asked to be started, by step id (`asked.ts`); absent when none was. */
   starts?: Record<string, AskedToStart>
+  /** One step standing alone, in no epic yet (`life.ts`). */
+  alone?: boolean
+  /** The moves and made epics of this journey that can be taken back, oldest first; absent when none. */
+  changes?: ChangeView[]
+  /** Every open "I'm done" of the project (`asks.ts`), whichever journey it is on; absent when none. */
+  asks?: AskView[]
 }
 
 /** One row of `/api/journeys`: enough for a picker and nothing more. */

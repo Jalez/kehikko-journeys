@@ -998,6 +998,35 @@ export function writeJourney(projectPath: string | null | undefined, journey: Jo
 }
 
 /**
+ * Take one journey out of this project's document, and its plan and holdings out of what this app
+ * publishes — touching nothing else, the way `writeJourney` touches nothing else. For a journey this
+ * app made a moment ago and is taking back (a step that was moved to stand alone, moved back): a
+ * person's journey is never removed by any door. Null when it is gone (or never was), else why not.
+ */
+export function removeJourney(projectPath: string | null | undefined, slug: string): string | null {
+  if (!isSlug(slug)) return 'that is not a journey name'
+  const { held: store, raw } = read(projectPath)
+  if (store.nowhere) return NOWHERE
+  if (store.trouble) return `nothing was written. ${store.trouble}`
+  const { path, trouble } = dataFile(projectPath)
+  if (trouble) return `nothing was written. ${trouble}`
+  if (path === null || raw === null) return null
+  const others = raw.journeys && typeof raw.journeys === 'object' && !Array.isArray(raw.journeys) ? { ...(raw.journeys as Record<string, unknown>) } : {}
+  if (!Object.hasOwn(others, slug)) return null
+  delete others[slug]
+  const document = { ...raw, journeys: others }
+  documentSchema.parse(document)
+  writeFileSync(path, `${JSON.stringify(document, null, 2)}\n`)
+  try {
+    writeHoldings(projectPath, ID, slug, {})
+  } catch {
+    /* A publication the next write makes again; the journey is gone either way. */
+  }
+  publishPlan(projectPath, slug, null)
+  return null
+}
+
+/**
  * Publish what this app holds for each part of one epic: the references of
  * the part's step. `<project>/.kehikot/journeys/parts.json`, the protocol's
  * (`writeHoldings`), which a host unions with every other module's so that a

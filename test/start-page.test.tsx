@@ -86,7 +86,7 @@ describe('only a press asks', () => {
     fireEvent.click(startOf(2)!)
     /* No await in between: the host reads the press as the request arrives. */
     const built = briefFor(1)
-    expect(calls(host)).toEqual([{ service: 'agent.tasks', op: 'start', body: { title: built.title, brief: built.brief } }])
+    expect(calls(host)).toEqual([{ service: 'agent.tasks', op: 'start', body: { title: built.title, brief: built.brief, step: { epic: 'probe', id: 'two' } } }])
     expect(readServiceCall(calls(host)[0], { kind: 'page', pressed: true }).ok).toBe(true)
     host.answer('services.call', { outcome: 'asked', why: '', answer: null })
   })
@@ -205,7 +205,11 @@ describe('twice', () => {
   })
 
   test('two windows: the second is declined while the person is asked about the first, and its words say so', async () => {
-    const service: FakeServiceHost = await fakeServiceHost({ provider: () => ({ origin: 'http://127.0.0.1:1', start: '/api/x' }) })
+    const service: FakeServiceHost = await fakeServiceHost({
+      provider: () => ({ origin: 'http://127.0.0.1:1', start: '/api/x' }),
+      /* The plan this module publishes: the step a start names is one of its steps. */
+      plans: () => ({ probe: { steps: [{ id: 'one', title: 'One' }, { id: 'two', title: 'Two' }] as never } }),
+    })
     try {
       const host = await framed()
       /* Another window of this module, with its own press. */
@@ -218,6 +222,7 @@ describe('twice', () => {
       expect(service.dialogs).toHaveLength(1)
       /* What the person reads there is exactly what was sent. */
       expect(service.dialogs[0]!.body).toEqual({ title, brief })
+      expect(calls(host)[0]).toMatchObject({ body: { step: { epic: 'probe', id: 'two' } } })
       expect(store.askedToStart).toEqual([])
     } finally {
       await service.close()

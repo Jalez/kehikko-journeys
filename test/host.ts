@@ -84,7 +84,13 @@ export const store = {
   arranged: [] as { path: string; body: Record<string, unknown> }[],
   /** Every `POST /api/step/asked` (a Start that was put to the host), as the page sent it. */
   askedToStart: [] as Record<string, unknown>[],
+  /** Answers a step's life presses (`/api/step/close`, `/api/change/…`, …) when a case sets it: the reply body. */
+  life: null as ((path: string, body: Record<string, unknown>) => Record<string, unknown>) | null,
+  /** The project's other journeys, listed after this one by `/api/journeys`. */
+  others: [] as { slug: string; title: string }[],
   reset: () => {
+    store.life = null
+    store.others = []
     store.journey = JOURNEY
     store.listed = true
     store.parts = null
@@ -107,6 +113,9 @@ function viewed(): Record<string, unknown> {
   return { ...rest, listed: store.parts }
 }
 
+/** The `fetch` there was before the stand-in store took its place: for a case that talks to a stand-in host of its own on a loopback port. */
+export const realFetch = globalThis.fetch
+
 /** The doors, answered the way the server answers them. */
 function stubStore() {
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -118,6 +127,10 @@ function stubStore() {
       return new Response(JSON.stringify({ ok: true, work: store.work?.name ?? null, jobs: store.work?.jobs ?? {} }), { headers: { 'content-type': 'application/json' } })
     }
     store.asked.push(`${init?.method ?? 'GET'} ${url}`)
+    const path = new URL(url, 'http://x').pathname
+    if (store.life && init?.method === 'POST' && /^\/api\/(step\/(close|reopen|aside|move-out|drop)|journey\/epic|change\/(take-back|put-away)|ask\/(close|not-yet))$/.test(path)) {
+      return new Response(JSON.stringify(store.life(path, JSON.parse(String(init.body)) as Record<string, unknown>)), { headers: { 'content-type': 'application/json' } })
+    }
     let refusal: string | null = null
     let said = 'Began probe from what the host holds for that epic: 2 steps.'
     const record = () => ({ ...store.journey, groups: (store.journey as { groups?: unknown[] }).groups ?? [] }) as unknown as Divided
@@ -213,7 +226,10 @@ function stubStore() {
     const body = url.includes('/api/journeys')
       ? {
           ok: true,
-          journeys: store.listed ? [{ slug: 'probe', title: 'A journey', tab: null, plan: 'stored', steps: 2 }] : [],
+          journeys: [
+            ...(store.listed ? [{ slug: 'probe', title: 'A journey', tab: null, plan: 'stored', steps: 2 }] : []),
+            ...store.others.map((one) => ({ ...one, tab: null, plan: 'stored', steps: 1 })),
+          ],
         }
       : refusal !== null
         ? { ok: false, error: refusal }

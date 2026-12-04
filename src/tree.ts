@@ -1,6 +1,7 @@
 import { stepPart } from './part.ts'
 
 import { delivering, gateDone, stepGates, stepRefGates, type Gate } from './gates.ts'
+import { asideOf, markOf } from './life.ts'
 import { isTracked } from './refs.ts'
 
 /**
@@ -34,6 +35,9 @@ export interface TreeStep {
   issue?: unknown
   blockedBy?: unknown
   roles?: unknown
+  /** The person's done mark and set aside (`src/life.ts`). */
+  marked?: unknown
+  aside?: unknown
 }
 
 export interface TreeNode {
@@ -54,6 +58,10 @@ export interface TreeNode {
   issue: string | null
   /** The gate ids it is `blockedBy`, as written (`nextStep` drops ids no gate has). */
   gates: string[]
+  /** Closed with a line by a person: done, whatever its issue says. */
+  marked: boolean
+  /** Set aside: nobody's turn, for now, so never next. */
+  aside: boolean
 }
 
 const ids = (value: unknown): string[] =>
@@ -86,6 +94,8 @@ export function treeOf(steps: readonly TreeStep[]): TreeNode[] {
       leaf: true,
       issue: issueOf(step),
       gates: stepGates(step),
+      marked: markOf(step) !== null,
+      aside: asideOf(step) !== null,
     }
   })
   const byId = new Map(out.map((one) => [one.id, one]))
@@ -161,7 +171,8 @@ export function doneOf(steps: readonly TreeStep[], issueDone: (issue: string) =>
     seen.add(id)
     const node = byId.get(id)!
     const own = node.issue ? issueDone(node.issue) : null
-    const value = node.leaf ? own === true : node.children.every(of) && own !== false
+    /* A person's mark wins over everything the tracker says: the tracker informs, it never gates. */
+    const value = node.marked || (node.leaf ? own === true : node.children.every(of) && own !== false)
     done.set(id, value)
     return value
   }
@@ -226,8 +237,11 @@ export function nextStep(
     return out
   }
   const viaRefs = (node: TreeNode): string[] => stepRefGates(steps[node.position - 1] ?? {}, blockedBy)
-  const open = nodes.filter((node) => node.leaf && !done.get(node.id))
-  if (!open.length) return { node: null, why: 'Every step of this journey is done.', waitedOn: [], gated: [] }
+  const left = nodes.filter((node) => node.leaf && !done.get(node.id))
+  if (!left.length) return { node: null, why: 'Every step of this journey is done.', waitedOn: [], gated: [] }
+  /* A step set aside is nobody's turn: it is passed over, and is not done for what waits on it. */
+  const open = left.filter((node) => !node.aside)
+  if (!open.length) return { node: null, why: 'Every step of this journey not done is set aside.', waitedOn: [], gated: [] }
   const gated: Next['gated'] = []
   for (const node of open) {
     const waits = held(node)

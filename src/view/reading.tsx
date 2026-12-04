@@ -6,6 +6,7 @@ import type { Facet } from 'kehikot-module-protocol/facets'
 import type { OpenAddress } from '../lib/links.ts'
 
 import type { JourneyView, Live, Work } from '../kinds.ts'
+import type { ChangeView } from '../life.ts'
 import type { Around } from '../live/lookup.ts'
 
 /**
@@ -46,6 +47,10 @@ export interface Reading {
   openAddress?: OpenAddress | null
   /** Whether a step can be started from here: absent draws no Start at all. `busy` is the step being asked about, by position. */
   starting?: { can: boolean; busy: number | null }
+  /** The project's other journeys, a step can be moved out to. */
+  others?: readonly { slug: string; title: string }[]
+  /** The move or made epic the person just made here, offered once with its Take back; absent when none. */
+  ownChange?: ChangeView | null
 }
 
 const ReadingContext = createContext<Reading>({ live: null, journey: null })

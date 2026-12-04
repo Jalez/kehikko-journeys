@@ -28,6 +28,8 @@ export const HELP = {
         'On a closed issue’s card, say why it closed: done, won’t do, duplicate of, or superseded by.',
         'Press Start on a step to have an agent begin it: Kehikot shows everything it would be told, and asks first.',
         'Keep a Done when list on a step and tick its outcomes. A tick completes nothing by itself.',
+        'When a step’s conversation says it is done, your Inbox asks: Close closes it with the agent’s line, Not yet leaves it open.',
+        'Under a step’s more, close it with a line or reopen it, set it aside or resume it, move it to another epic or let it stand alone (with Take back), or drop it with a line. A step that stands alone can be made an epic.',
       ],
     },
     {
@@ -36,6 +38,8 @@ export const HELP = {
         'Write a journey’s steps (set_step, patch_step, patch_steps, move_step, remove_step), what blocks what (set_dependency), gates (set_gate, remove_gate) and its prose (set_journey).',
         'Read journeys (list_journeys, get_journey) and name the first step free to start (next_step).',
         'Ask Kehikot to start a step (start_step), only within the limits you set in Kehikot’s settings.',
+        'Close, reopen, set aside, move out, drop a step and make an epic of a standalone one (close_step, reopen_step, set_aside, move_step_out, drop_step, make_epic). Moves and made epics show you a Take back (take_back for an agent). The step’s conversation is told.',
+        'A step’s own conversation can link_ref, unlink_ref, add_note, tick_done_when and create_step on its step, each with a Take back, and im_done, which asks you in your Inbox to close it.',
         'Bring the page to the step under discussion with focus_step, with one line beside it. Scrolling or picking takes the page back.',
       ],
     },
@@ -379,6 +383,16 @@ export const MANIFEST: Manifest = manifestSchema.parse({
          `start_step` at the MCP door. Never which agent, where, or how many: those are the host's. A host
          from before 2.116.0 does not frame a module that declares this, so it is released after the app. */
       'services:call',
+      /* A step's life (`life.ts`): closing, reopening, dropping a step and making an epic of one tell the
+         step's conversation, from the server, through the host's messages (`messages.tell`, protocol
+         2.75.0), to the step's place. Any agent module's conversation there is told the same. */
+      'agents:message',
+      /* Tools a step's own conversation calls about its step (`stepTools.ts`, protocol 2.124.0): each change is a
+         row on the step's record, which the host keeps (`record.add`, with the caller's token). */
+      'steps:record',
+      /* "I'm done" from a step's conversation (`im_done`): the page reports each open ask to the person's Inbox
+         (`activity.set`), with Close and Not yet on the step. */
+      'activity:report',
     ],
     storage: true,
     /*
