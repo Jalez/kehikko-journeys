@@ -404,5 +404,8 @@ export const MANIFEST: Manifest = manifestSchema.parse({
       name: 'Journeys',
       folders: [{ folder: 'journeys', says: 'The journeys of each epic: their steps, gates and prose, and the steps and parts published for other modules.' }],
     },
+    /* What an agent asked to do one step is told, built from the plan alone (`briefDoor.ts`): for the host only, which
+       asks it before a space's own orchestrating starts a step. A protocol that does not name it carries it as it came. */
+    'steps.brief': { brief: '/api/brief' },
   },
 })

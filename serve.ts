@@ -2,6 +2,7 @@
 import { run } from 'kehikot-module-protocol/run'
 import { originFor } from 'kehikot-module-protocol/serve'
 
+import { briefDoor } from './briefDoor.ts'
 import { BUILD, MANIFEST, TICKET, answer, servingAt, stream } from './doors.ts'
 import { ID, PREFERRED_PORT } from './manifest.ts'
 import { ours } from './skills.ts'
@@ -27,6 +28,8 @@ const running = await run({
   build: BUILD,
   ticket: TICKET,
   ours,
+  /* `steps.brief` for the host alone (`briefDoor.ts`), the same door Vite mounts with `beforeDoors`. */
+  before: briefDoor(),
 })
 
 /* The skills name the origin this module is really on, not the one it preferred (skills.ts). */
