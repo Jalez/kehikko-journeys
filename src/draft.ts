@@ -86,16 +86,30 @@ export function shown<F extends Field>(draft: Pick<Open, 'typed' | 'agent'>, fie
 /** The newest change the agent made to a field, for its Take back; null for none. */
 export const lastChange = (draft: Pick<Open, 'agent'>, field: Field): AgentChange | null => draft.agent?.changes.findLast((one) => one.field === field) ?? null
 
-/** What Start saves for a new step: the step's four fields, its outcomes, and its kind and needs said as notes. */
-export function startFields(draft: Pick<Open, 'typed' | 'agent'>): { title: string; body: string; refs: string[]; notes: string[]; doneWhen: { text: string }[] } {
-  const kind = shown(draft, 'kind').value.trim()
+/** A project's kind of work, as far as a draft reads it (`workKinds.ts`). */
+export interface KindOf {
+  id: string
+  name: string
+}
+
+/** The kind a draft names, by its id or its name (any case), among the project's kinds; null for none or one that is not there. */
+export function kindIn(said: string, kinds: readonly KindOf[]): string | null {
+  const word = said.trim().toLowerCase()
+  if (!word) return null
+  return kinds.find((one) => one.id === word || one.name.trim().toLowerCase() === word)?.id ?? null
+}
+
+/** What Start saves for a new step: the step's four fields, its outcomes, its kind (one of the project's, by id), and what it needs said as notes (a step has no field for that). */
+export function startFields(draft: Pick<Open, 'typed' | 'agent'>, kinds: readonly KindOf[] = []): { title: string; body: string; refs: string[]; notes: string[]; doneWhen: { text: string }[]; kind?: string } {
+  const kind = kindIn(shown(draft, 'kind').value, kinds)
   const needs = shown(draft, 'needs').value
   return {
     title: shown(draft, 'title').value.trim(),
     body: shown(draft, 'body').value,
     refs: shown(draft, 'refs').value,
-    notes: [...(kind ? [`Kind: ${kind}`] : []), ...needs.map((one) => `Needs: ${one}`)],
+    notes: needs.map((one) => `Needs: ${one}`),
     doneWhen: shown(draft, 'doneWhen').value.map((text) => ({ text })),
+    ...(kind ? { kind } : {}),
   }
 }
 
@@ -108,7 +122,7 @@ export function startSteps(draft: Pick<Open, 'typed' | 'agent'>): { title: strin
 }
 
 /** What the agent is told: what this draft is, that it only reads, and the one tool it fills the draft with. */
-export function briefFor(draft: Pick<Open, 'kind' | 'epic' | 'typed' | 'agent'>, journeyTitle: string): { title: string; brief: string } {
+export function briefFor(draft: Pick<Open, 'kind' | 'epic' | 'typed' | 'agent'>, journeyTitle: string, kinds: readonly KindOf[] = []): { title: string; brief: string } {
   const what = draft.kind === 'step' ? `a new step of the journey “${journeyTitle}” (${draft.epic})` : `the next steps of the epic “${journeyTitle}” (${draft.epic})`
   const fields = draft.kind === 'step' ? 'title, body, kind, doneWhen, needs and refs' : 'steps (each with a title and a body) and words (what the epic’s manager should be told)'
   const typed = (draft.kind === 'step' ? STEP_FIELDS : EPIC_FIELDS)
@@ -120,6 +134,7 @@ export function briefFor(draft: Pick<Open, 'kind' | 'epic' | 'typed' | 'agent'>,
     brief: [
       `Help the person prepare ${what}. Read the project as much as you need: its code, its journeys, its issues.`,
       `Fill the draft with the Journeys tool \`propose_fields\` (${fields}); pass only what you have, and call it again as you learn more. The person sees each field you write, edits it freely, and makes it with Start. Nothing exists until then.`,
+      ...(draft.kind === 'step' && kinds.length ? [`For kind, give one of this project's kinds of work by its id: ${kinds.map((one) => `${one.id} (${one.name})`).join(', ')}.`] : []),
       ...(typed.length ? ['What the person has written so far:', ...typed] : []),
     ].join('\n'),
   }
@@ -166,10 +181,10 @@ export async function takeBack(change: string): Promise<void> {
 }
 
 /** Ask the host for a conversation that only reads, to prepare this draft. What the person decides in the host's dialog is theirs. */
-export async function prepare(call: (body: { service: string; op: string; body: Record<string, unknown> }) => Promise<unknown>, journeyTitle: string): Promise<void> {
+export async function prepare(call: (body: { service: string; op: string; body: Record<string, unknown> }) => Promise<unknown>, journeyTitle: string, kinds: readonly KindOf[] = []): Promise<void> {
   const open = state.open
   if (!open || open.preparing !== 'no') return
-  const { title, brief } = briefFor(open, journeyTitle)
+  const { title, brief } = briefFor(open, journeyTitle, kinds)
   set({ open: { ...open, preparing: 'asking', said: '' } })
   let said = ''
   let on = false

@@ -96,8 +96,13 @@ describe('the draft on the page', () => {
     expect(shown(open({ agent, typed: { title: 'Mine' } }), 'title')).toEqual({ value: 'Mine', by: 'person', agent: 'From the agent' })
     expect(shown(open(), 'refs')).toEqual({ value: [], by: 'none', agent: null })
   })
-  test('Start makes it as written: the fields, the outcomes, the kind and needs as notes', () => {
-    expect(startFields(open({ agent, typed: { body: 'b' } }))).toEqual({ title: 'From the agent', body: 'b', refs: [], notes: ['Kind: review', 'Needs: the API'], doneWhen: [{ text: 'It is reviewed' }] })
+  test('Start makes it as written: the fields, the outcomes, the project’s kind by id, and needs as notes', () => {
+    const KINDS = [{ id: 'development', name: 'Development' }, { id: 'review', name: 'Review' }]
+    expect(startFields(open({ agent, typed: { body: 'b' } }), KINDS)).toEqual({ title: 'From the agent', body: 'b', refs: [], notes: ['Needs: the API'], doneWhen: [{ text: 'It is reviewed' }], kind: 'review' })
+    /* By name, any case; one that is not a kind here is left out rather than made up. */
+    expect(startFields(open({ typed: { title: 't', kind: 'DEVELOPMENT' } }), KINDS).kind).toBe('development')
+    expect(startFields(open({ typed: { title: 't', kind: 'gardening' } }), KINDS)).not.toHaveProperty('kind')
+    expect(briefFor(open(), 'Road', KINDS).brief).toContain('review (Review)')
     expect(startSteps(open({ kind: 'epic', agent: { fields: { steps: [{ title: 'A', body: '' }, { title: 'B', body: 'b' }], words: 'Small.' }, changes: [] } }))).toEqual([
       { title: 'A', body: '', refs: [], notes: ['For the epic’s manager: Small.'] },
       { title: 'B', body: 'b', refs: [], notes: [] },

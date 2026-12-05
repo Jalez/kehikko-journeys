@@ -22,11 +22,11 @@ import {
   type TrackerReading,
 } from 'kehikot-module-protocol'
 import { HostRefused, held as heldStore, hostStore, probeServer, type Draft, type HostStanding, type Where } from 'kehikot-module-protocol/client'
-import { scopeOf } from 'kehikot-module-protocol'
+import { CONTENT_STEP_STATUS, scopeOf, stepsStatusResult, type StepStatus } from 'kehikot-module-protocol'
 import { HIDE_GROUP, countFacets, hiddenIn, offer, type Facet } from 'kehikot-module-protocol/facets'
 
 import { ID } from '../manifest.ts'
-import { GET_EPIC, GET_TRACKER, PARTS_REF, REFRESH_TRACKER, CALL_SERVICE, REPORT_CHANGE, SET_PARTS } from '../wire/methods.ts'
+import { GET_EPIC, GET_TRACKER, PARTS_REF, REFRESH_TRACKER, CALL_SERVICE, REPORT_CHANGE, SET_PARTS, STEPS_STATUS } from '../wire/methods.ts'
 import type { Brief, JourneyView, Live, Target } from './kinds.ts'
 import { cardsUnder, facetsOfRef, heldOver, readingOf, refsOf, unreadLinks, type Around } from './live/lookup.ts'
 import { shownSteps, stepInFocus } from './focus.ts'
@@ -47,6 +47,8 @@ import { treeOf } from './tree.ts'
 import type { Pointing } from '../wire/pointing.ts'
 import { follower, streamFor } from './following.ts'
 import { repainter } from './repaint.ts'
+import type { Shown } from './section.ts'
+import type { KindEdit, WorkKind } from './workKinds.ts'
 import type { Work, WorkJob } from './kinds.ts'
 
 /**
@@ -301,6 +303,18 @@ export interface State {
    * canvas moves to another journey. An agent's changes are on the journey itself (`journey.changes`).
    */
   ownChange: { slug: string; change: ChangeView } | null
+  /**
+   * The one section of a step's page this page draws, when a host framed it at a section's view
+   * (`src/section.ts`); null for the page as it always was. Set once, before `start`, by `showSection`.
+   */
+  section: Shown | null
+  /** Whose turn the section's step is (`steps.status`, protocol 2.119.0), as the host last said; null while unsaid or when it cannot say. */
+  status: StepStatus | null
+  /**
+   * Settings › Kinds (#75): the project's kinds of work as `/api/kinds` last answered, while the panel is open;
+   * null while it is closed. `own` is the edit the person just made here, offered once with its Take back.
+   */
+  kinds: { kinds: WorkKind[]; kept: boolean; trouble: string | null; changes: ChangeView[]; own: ChangeView | null } | null
 }
 
 let state: State = {
@@ -342,6 +356,9 @@ let state: State = {
   starting: null,
   startSaid: null,
   ownChange: null,
+  section: null,
+  status: null,
+  kinds: null,
 }
 
 const listeners = new Set<() => void>()
@@ -397,7 +414,8 @@ function set(patch: Partial<State>): void {
 let inboxedKey: string | null = null
 function inboxed(): void {
   const journey = state.journey
-  if (!journey || !greeted()) return
+  /* A section of a step's page reports nothing to the Inbox: the page itself does, once. */
+  if (!journey || !greeted() || state.section) return
   const items = askItems(journey.asks ?? [])
   const key = JSON.stringify(items)
   if (key === inboxedKey) return
@@ -663,6 +681,7 @@ export async function open(slug: string | null): Promise<void> {
     reading -= 1
     payOwed()
   }
+  if (state.section) void readStatus()
   await fill()
 }
 
@@ -1050,7 +1069,7 @@ async function whileWriting<T>(work: () => Promise<T>): Promise<T> {
  */
 export function saveStep(
   position: number,
-  fields: { title: string; body: string; refs: string[]; notes: string[]; name?: string; doneWhen?: { text: string }[] },
+  fields: { title: string; body: string; refs: string[]; notes: string[]; name?: string; doneWhen?: { text: string }[]; kind?: string },
   how: { part?: string | null; make?: boolean } = {},
 ): Promise<void> {
   return whileWriting(() => savingStep(position, fields, how))
@@ -1058,7 +1077,7 @@ export function saveStep(
 
 async function savingStep(
   position: number,
-  fields: { title: string; body: string; refs: string[]; notes: string[]; name?: string; doneWhen?: { text: string }[] },
+  fields: { title: string; body: string; refs: string[]; notes: string[]; name?: string; doneWhen?: { text: string }[]; kind?: string },
   how: { part?: string | null; make?: boolean },
 ): Promise<void> {
   const being = state.journey
@@ -1351,6 +1370,82 @@ export function answerAsk(id: string, answer: 'close' | 'not-yet'): Promise<bool
   return whileWriting(() => living(answer === 'close' ? '/api/ask/close' : '/api/ask/not-yet', null, { ask: id }))
 }
 
+/* ------------------------------------------------------------------ *
+ * Settings › Kinds (#75)
+ *
+ * The project's kinds of work, read when the panel opens and written one edit at a time through this
+ * app's own store (`kindsStore.ts`), which keeps each edit with its Take back. The table the journey
+ * was read with (`journey.workKinds`, what a Start tells) is replaced by what each edit answers, so a
+ * Start right after an edit says the edited words.
+ * ------------------------------------------------------------------ */
+
+type KindsAnswer = { ok: boolean; error?: string; kinds?: WorkKind[]; kept?: boolean; trouble?: string | null; changes?: ChangeView[]; said?: string; change?: ChangeView }
+
+/** Open Settings › Kinds (reading the table), or close it. */
+export async function showKinds(open: boolean): Promise<void> {
+  if (!open) return set({ kinds: null })
+  let out: KindsAnswer
+  try {
+    out = await get<KindsAnswer>('/api/kinds')
+  } catch {
+    out = { ok: false, error: 'This app could not reach its own store, so the kinds cannot be shown.' }
+  }
+  if (!out.ok || !out.kinds) return say(out.error ?? 'The kinds could not be read.')
+  set({ kinds: { kinds: out.kinds, kept: out.kept === true, trouble: out.trouble ?? null, changes: out.changes ?? [], own: null } })
+}
+
+async function kindsWrote(path: string, body: Record<string, unknown>): Promise<boolean> {
+  const out = await post<KindsAnswer>(path, body)
+  if (!out.ok || !out.kinds) {
+    say(out.error ?? 'nothing was changed')
+    return false
+  }
+  const kinds = out.kinds
+  set({
+    said: out.said ?? 'kept',
+    kinds: { kinds, kept: true, trouble: null, changes: out.changes ?? [], own: out.change ?? null },
+    ...(state.journey ? { journey: { ...state.journey, workKinds: kinds } } : {}),
+  })
+  return true
+}
+
+/** One edit of the kinds of work, from the panel. True when it was kept. */
+export function editKinds(edit: KindEdit): Promise<boolean> {
+  return whileWriting(() => kindsWrote('/api/kinds', { edit }))
+}
+
+/** Take back one edit of the kinds, the person's own or an agent's. */
+export function takeBackKinds(change: string): Promise<boolean> {
+  return whileWriting(() => kindsWrote('/api/kinds/take-back', { change }))
+}
+
+/** Put an agent's edit of the kinds away: it stays as it is, and goes from the view at once. */
+export async function putAwayKinds(change: string): Promise<void> {
+  const held = state.kinds
+  if (held) set({ kinds: { ...held, own: held.own?.id === change ? null : held.own, changes: held.changes.map((one) => (one.id === change ? { ...one, seen: true } : one)) } })
+  try {
+    await post('/api/change/put-away', { change })
+  } catch {
+    /* Offered again on the next read; nothing is lost. */
+  }
+}
+
+/** The kind this epic's steps are made as (empty: none), and the words every step keeps to, from the panel. */
+export function setEpicKind(kind: string, keeps: string): Promise<boolean> {
+  return whileWriting(async () => {
+    const being = state.journey
+    if (!being) return false
+    const out = await post<Wrote>('/api/journey/kind', { slug: being.slug, kind, keeps })
+    if (!out.ok || !out.journey) {
+      say(out.error ?? 'nothing was changed')
+      return false
+    }
+    report(being.slug)
+    if (state.journey?.slug === being.slug) set({ journey: out.journey, said: out.said || 'kept' })
+    return true
+  })
+}
+
 /** Make an epic of the standalone step this journey is. */
 export function makeEpicOfIt(): Promise<boolean> {
   return whileWriting(() => living('/api/journey/epic', null, {}))
@@ -1509,7 +1604,7 @@ export function startStep(index: number): string | undefined {
   /* The host files what is started under the epic IT stands on. */
   if (state.scope === 'project' || state.epic !== being.slug) return no(`Open the epic ${being.slug} first: what is started is kept under the epic that is open.`)
   if (state.starting !== null) return no('Nothing more was asked: a step is being asked for already.')
-  const built = briefOf(being, index)
+  const built = briefOf(being, index, being.workKinds ?? [])
   if (!built) return no('There is nothing to say of that step, so nothing was asked.')
   /* The step it is for (protocol 2.117.0): the host records it, which is what gives the conversation its own step's tools. */
   const asking = host.request(CALL_SERVICE, { service: AGENT_TASKS, op: 'start', body: { title: built.title, brief: built.brief, step: { epic: being.slug, id: planStepIds(being.steps)[index]! } } })
@@ -1713,6 +1808,75 @@ const KEPT_BY: readonly string[] = [ID]
  * `undefined` before any context.
  */
 let material: string | undefined = undefined
+
+/** The same for whose turn the steps are (`CONTENT_STEP_STATUS`), read only by a section. */
+let turnedAs: string | undefined = undefined
+
+/* ------------------------------------------------------------------ *
+ * A section of a step's page (`src/section.ts`)
+ *
+ * A host frames this page at a section's view to draw one section for one step. The rest of this
+ * store is the page's own and is used as it is: the journey of the address's epic is opened as a
+ * context would open it, and every press is the page's same press. What a section adds is whose
+ * turn its step is, read from the host (`steps.status`, never stored), and opening its conversation.
+ * ------------------------------------------------------------------ */
+
+/** Draw one section for one step: said once, before `start`. Null is the page as it always was. */
+export function showSection(section: Shown | null): void {
+  set({ section, status: null })
+}
+
+/** The zero-based position of the section's step in the open journey, or -1 when it is not there. */
+export function sectionIndex(): number {
+  const { section, journey } = state
+  if (!section || !journey || journey.slug !== section.epic) return -1
+  return planStepIds(journey.steps).indexOf(section.step)
+}
+
+/** Whether the host answers whose turn a step is: its greeting says so. */
+const answersStatus = (): boolean => {
+  const standing = host.get()
+  return standing.where === 'hosted' && standing.answers?.includes(STEPS_STATUS) === true
+}
+
+let statusAsked = 0
+
+/** Read whose turn the section's step is. Nothing is kept: a host that cannot say leaves it unsaid. */
+async function readStatus(): Promise<void> {
+  const section = state.section
+  if (!section || !answersStatus()) return
+  const mine = ++statusAsked
+  try {
+    const read = stepsStatusResult.safeParse(await host.request(STEPS_STATUS, { epic: section.epic }))
+    if (mine !== statusAsked || state.section !== section) return
+    const one = read.success ? (read.data.steps.find((step) => step.module === ID && step.id === section.step) ?? null) : null
+    set({ status: one })
+  } catch {
+    /* Unsaid, as before: the section says nothing it does not know. */
+    if (mine === statusAsked) set({ status: null })
+  }
+}
+
+/** Whether the host can be asked to show a conversation (`view.goto { show }`): it answers `view.goto`. */
+export function canOpenConversation(standing: HostStanding = host.get()): boolean {
+  return standing.where === 'hosted' && standing.answers?.includes('view.goto') === true
+}
+
+/**
+ * Open the step's conversation: the host is asked to go to its epic and have the conversation shown by
+ * whichever module keeps it (`agent-session`), naming no module. From a press only.
+ */
+export function openConversation(session: string): void {
+  const section = state.section
+  if (!section) return
+  void host
+    .request('view.goto', { epic: section.epic, show: { subject: 'agent-session', id: session } })
+    .then((answer) => {
+      const read = navigationResult.safeParse(answer)
+      if (read.success && read.data.outcome !== 'moved') say(read.data.why || 'Kehikot did not open it.')
+    })
+    .catch((error: unknown) => say(`Its conversation could not be opened: ${error instanceof HostRefused ? error.refusal.error : (error as Error).message}`))
+}
 
 /** The epic's list of parts as the last context had it — ids and names, in order — as one string; `undefined` before any context. */
 let listedAs: string | undefined = undefined
@@ -2065,7 +2229,8 @@ let refreshOffer: string | null = null
  * press, which says when somebody asked and not what the page is showing.
  */
 function offerRefresh(): void {
-  if (!host.connection()) return
+  /* A section draws no refresh control: the host's step page is not a container. */
+  if (!host.connection() || state.section) return
   const offer = {
     can: state.framed && refsOf(state.journey).length > 0,
     at: state.live?.at ?? null,
@@ -2132,7 +2297,8 @@ export function footState(): FooterState {
 }
 
 function rows(): void {
-  if (!host.connection()) return
+  /* A section has no header or footer of its own: it is one part of the host's step page. */
+  if (!host.connection() || state.section) return
   if (!state.footed) {
     /* No longer drawn: take back what was declared, once, so the client does not keep replaying it. */
     if (rowsSaid !== null) {
@@ -2206,7 +2372,8 @@ function rowPressed(press: { item: string; value?: unknown; place?: 'footer' | '
 let offered: string | null = null
 
 function announce(): void {
-  if (!host.connection()) return
+  /* A section offers no filter: it shows one step, whole. */
+  if (!host.connection() || state.section) return
   const facets = (ref: string) => facetsOfRef(state.live, ref, around())
   const counts = countFacets(
     everyCard().map((card) => card.ref),
@@ -2583,6 +2750,8 @@ const host = hostStore(
     /* A press in the header or footer the host draws; see `rows`. */
     onPress: (press) => rowPressed(press),
     onGoto: (goto, answer) => {
+      /* A section of a step's page is walked nowhere: it shows its one step, and never moves. */
+      if (state.section) return answer(false, 'This is one section of a step’s page; it shows that step and nothing else.')
       /* A host walking this page somewhere is somebody's doing, and not the agent's. */
       takeBack()
       /* The one reference that is not a card: a host asking for the place
@@ -2822,7 +2991,8 @@ async function readEverything(): Promise<void> {
  * true within one store.
  */
 function context({ epic: named, projectPath: project, projectId: id, selection: chosen, chosen: filters, parts }: HostStanding, next: ModuleContext): void {
-  const slug = named !== null && /^[a-z0-9-]{1,80}$/.test(named) ? named : null
+  /* A section of a step's page reads the epic its address names, not the one the canvas stands on (`src/section.ts`). */
+  const slug = state.section ? state.section.epic : named !== null && /^[a-z0-9-]{1,80}$/.test(named) ? named : null
 
   /* `epic` goes into state beside `framed`, in the same patch, because the two
      are one fact about this context and a page rendered between them would be
@@ -2858,6 +3028,11 @@ function context({ epic: named, projectPath: project, projectId: id, selection: 
   const stamp = contentStamp(next.content, { sources: KEPT_BY, epic: slug })
   const rewritten = material !== undefined && stamp !== material
   material = stamp
+  /* Whose turn the section's step is moves with its own source, and with the journey (`readStatus`). */
+  const turned = contentStamp(next.content, { sources: [CONTENT_STEP_STATUS], epic: slug })
+  const returned = turnedAs !== undefined && turned !== turnedAs
+  turnedAs = turned
+  if (state.section && (returned || rewritten)) void readStatus()
   /* The epic's list of parts, by the same rule: only a CHANGE of the list —
      an id, a name, the order; not what is picked — is news. Somebody edited it
      in the host's picker, and which steps are in a part, what each part is
@@ -2866,7 +3041,7 @@ function context({ epic: named, projectPath: project, projectId: id, selection: 
   const relisted = listedAs !== undefined && list !== listedAs
   listedAs = list
   /* "All epics" (protocol 2.9.0): every journey, by epic. Absent from an older host: one epic. */
-  const scope = scopeOf(next)
+  const scope = state.section ? 'epic' : scopeOf(next)
   const rescoped = scopedAs !== scope
   scopedAs = scope
   set({
@@ -2909,7 +3084,7 @@ function context({ epic: named, projectPath: project, projectId: id, selection: 
        from the new one. A journey left on screen while its replacement is in
        flight is the previous project's material under the current project's
        name, which is a worse half-second than an empty container. */
-    set({ index: [], journey: null, live: null, withheld: null, readFailed: null, said: '' })
+    set({ index: [], journey: null, live: null, withheld: null, readFailed: null, said: '', kinds: null })
     announce()
     void standIn(project)
       .then(async (issued) => {
@@ -3019,6 +3194,8 @@ function context({ epic: named, projectPath: project, projectId: id, selection: 
  * selection about another container visibly editing this one.
  */
 function showSelection(): void {
+  /* A section never moves: it is a part of the host's page, and the person reads it where it is. */
+  if (state.section) return
   /* What this page is showing, read off the page. Every reference on screen is
      an anchor, whether it came from a step's own list, from a sentence `Prose`
      split, from a blocker, or from a change the tracker attaches to an issue —
@@ -3218,7 +3395,8 @@ function followPointer(): void {
 
 export function start(): void {
   host.start()
-  followPointer()
+  /* A section is pointed at nothing: it shows the step its address names. */
+  if (!state.section) followPointer()
   followWork()
 
   const where = fromHash()

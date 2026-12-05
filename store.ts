@@ -503,6 +503,9 @@ export const journeySchema = journeyRecordSchema.extend({
    */
   goal: z.string().optional(),
   measure: z.string().optional(),
+  /** The kind of work its steps are made as, by id, and the words every step keeps to (#75, `src/workKinds.ts`). */
+  kind: z.string().optional(),
+  keeps: z.string().optional(),
   appetite: z.string().optional(),
   rabbitHoles: z.array(z.string()).optional(),
   noGos: z.array(z.string()).optional(),

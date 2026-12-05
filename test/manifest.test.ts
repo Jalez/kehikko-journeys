@@ -59,8 +59,11 @@ describe('the manifest a host reads', () => {
    * This app holds its own journeys and asks a host only for what a host alone
    * can see. The three writes are each a person's press carried to the host,
    * and `content:report` is this app saying its own material moved — it hands
-   * nothing over. If `steps:read` ever appears here, something has started
-   * reading its own material over a bridge.
+   * nothing over. `steps:read` is here for one question a host alone can
+   * answer — whose turn a step is (`steps.status`), for the sections of a
+   * step's page — and never for `steps.list` or `record.read`: if either is ever
+   * asked, something has started reading its own material over a bridge. The
+   * third test pins that.
    *
    * `epics:read` used to be pinned out beside it and is now pinned IN, for one
    * question: what the host holds for an epic, asked once, when a person
@@ -86,9 +89,21 @@ describe('the manifest a host reads', () => {
       'agents:message',
       'steps:record',
       'activity:report',
+      'steps:read',
     ])
     expect(MANIFEST.declares.uses).not.toContain('live:read')
-    expect(MANIFEST.declares.uses).not.toContain('steps:read')
+  })
+
+  test('and under steps:read it asks whose turn a step is, and never for the steps themselves', async () => {
+    const wire = await Bun.file(new URL('../wire/methods.ts', import.meta.url)).text()
+    expect(wire).toContain("['steps.status']")
+    const page = await Bun.file(new URL('../src/journeys.ts', import.meta.url)).text()
+    expect(page).toContain('host.request(STEPS_STATUS, { epic: section.epic })')
+    expect(page.match(/host\.request\(STEPS_STATUS/g)).toHaveLength(1)
+    for (const file of ['../src/journeys.ts', '../src/view/section.tsx', '../src/section.ts', '../wire/methods.ts']) {
+      const text = await Bun.file(new URL(file, import.meta.url)).text()
+      for (const method of ['steps.list', 'record.read']) expect(text).not.toContain(`'${method}'`)
+    }
   })
 
   test('and the one question it asks about an epic is asked in one place: beginning a journey', async () => {

@@ -43,6 +43,7 @@ import { Changes, StandsAlone } from './view/life.tsx'
 import { Boundary } from './view/boundary.tsx'
 import { GatesList } from './view/gates.tsx'
 import { StepBlock } from './view/step.tsx'
+import { Settings } from './view/kindsPanel.tsx'
 
 /**
  * The page.
@@ -215,6 +216,8 @@ export function App() {
             footed={state.footed}
           />
         )}
+        {/* Settings › Kinds (#75): below everything, folded until asked for. */}
+        {!state.nowhere && !state.trouble && state.scope !== 'project' && <Settings kinds={state.kinds} journey={state.journey} />}
         {/* The one line this app uses to answer the reader. Polite rather than
             assertive: it is an answer to something they just did, not an
             interruption of what they are reading. */}
@@ -799,7 +802,7 @@ function Adding({
           {draft.closed}
         </p>
       )}
-      {draft.open && <DraftBox journeyTitle={journey.title || journey.slug} />}
+      {draft.open && <DraftBox journeyTitle={journey.title || journey.slug} kinds={journey.workKinds ?? []} />}
       {editing && !draft.open && (
         <Editor
           key={addTarget(part?.id ?? null)}

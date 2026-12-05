@@ -22,6 +22,8 @@ import {
   useAgent,
   type Field,
   type Fields,
+  kindIn,
+  type KindOf,
   type Open,
 } from '../draft.ts'
 
@@ -66,7 +68,7 @@ export function useDraft() {
   return useSyncExternalStore(subscribeDraft, draftSnapshot)
 }
 
-export function DraftBox({ journeyTitle }: { journeyTitle: string }) {
+export function DraftBox({ journeyTitle, kinds = [] }: { journeyTitle: string; kinds?: readonly KindOf[] }) {
   const { open } = useDraft()
   /* While an agent prepares it, what it proposed is read again every two seconds; nothing on screen moves for it. */
   const reading = open?.preparing === 'on'
@@ -79,7 +81,7 @@ export function DraftBox({ journeyTitle }: { journeyTitle: string }) {
   if (!open) return null
   const fields = open.kind === 'step' ? STEP_FIELDS : EPIC_FIELDS
   const what = open.kind === 'step' ? `A new step for “${journeyTitle}”.` : `The next steps of “${journeyTitle}”.`
-  const startable = open.kind === 'step' ? startFields(open).title !== '' : startSteps(open).length > 0
+  const startable = open.kind === 'step' ? startFields(open, kinds).title !== '' : startSteps(open).length > 0
   const can = canStart()
   return (
     <section data-draft={open.id} data-draft-kind={open.kind} className="mt-2 rounded-md border p-2.5">
@@ -87,10 +89,10 @@ export function DraftBox({ journeyTitle }: { journeyTitle: string }) {
         {what} <span className="text-muted-foreground">Nothing exists until you press Start.</span>
       </p>
       {fields.map((field) => (
-        <DraftField key={field} open={open} field={field} />
+        <DraftField key={field} open={open} field={field} kinds={kinds} />
       ))}
       <span className="mt-2 flex flex-wrap items-center gap-2">
-        <Button type="button" size="container" data-draft-start disabled={!startable} onClick={() => void start(open)}>
+        <Button type="button" size="container" data-draft-start disabled={!startable} onClick={() => void start(open, kinds)}>
           Start
         </Button>
         <Button
@@ -100,7 +102,7 @@ export function DraftBox({ journeyTitle }: { journeyTitle: string }) {
           data-draft-prepare
           disabled={!can || open.preparing !== 'no'}
           title={can ? 'Kehikot asks you which agent, and starts a conversation that only reads the project and fills these fields.' : (startWhy() ?? undefined)}
-          onClick={() => void prepare(callServiceFor, journeyTitle)}
+          onClick={() => void prepare(callServiceFor, journeyTitle, kinds)}
         >
           {open.preparing === 'on' ? 'An agent is preparing it' : open.preparing === 'asking' ? 'Asking Kehikot…' : 'Prepare with an agent'}
         </Button>
@@ -117,7 +119,7 @@ export function DraftBox({ journeyTitle }: { journeyTitle: string }) {
   )
 }
 
-function DraftField({ open, field }: { open: Open; field: Field }) {
+function DraftField({ open, field, kinds }: { open: Open; field: Field; kinds: readonly KindOf[] }) {
   const it = shown(open, field)
   const change = lastChange(open, field)
   const lines = field !== 'title' && field !== 'kind'
@@ -128,7 +130,17 @@ function DraftField({ open, field }: { open: Open; field: Field }) {
       <label htmlFor={id} className="text-[0.8rem] text-muted-foreground">
         {LABELS[field]}
       </label>
-      {lines ? (
+      {field === 'kind' && kinds.length ? (
+        /* One of the project's kinds of work (Settings › Kinds); what the agent named is matched by id or name. */
+        <select id={id} className="h-8 w-full rounded-md border bg-transparent px-1.5 text-[0.85rem]" value={kindIn(value, kinds) ?? ''} onChange={(event) => typeField('kind', event.target.value)}>
+          <option value="">{value.trim() && !kindIn(value, kinds) ? `“${value.trim().slice(0, 40)}” is not a kind here` : 'its epic’s kind, or none'}</option>
+          {kinds.map((one) => (
+            <option key={one.id} value={one.id}>
+              {one.name}
+            </option>
+          ))}
+        </select>
+      ) : lines ? (
         <Textarea id={id} value={value} rows={field === 'body' || field === 'steps' ? 4 : 2} onChange={(event) => typeField(field, fromLines(field, event.target.value) as never)} />
       ) : (
         <Input id={id} value={value} onChange={(event) => typeField(field, fromLines(field, event.target.value) as never)} />
@@ -154,9 +166,9 @@ function DraftField({ open, field }: { open: Open; field: Field }) {
 }
 
 /** Start: made as written, through the page's own save; the draft then goes, and the conversation preparing it stops. */
-async function start(open: Open): Promise<void> {
+async function start(open: Open, kinds: readonly KindOf[]): Promise<void> {
   if (open.kind === 'step') {
-    const fields = startFields(open)
+    const fields = startFields(open, kinds)
     await saveStep(open.position, fields, { part: open.forPart })
   } else {
     let at = open.position
