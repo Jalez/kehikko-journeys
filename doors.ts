@@ -25,13 +25,14 @@ import { askToStart, askedSteps, keepAsked } from './starts.ts'
 import { changesFor, changesOf, changeSaid, closeStep, dropStep, makeEpic, moveOut, putAway, reopenStep, setAside, stopped, takeBack, told, touches, type Lived } from './life.ts'
 import { answerAsk, asksOf } from './asks.ts'
 import { callCallerTool, isCallerTool, listedFor } from './stepTools.ts'
+import { DRAFT_HOST, PROPOSE_FIELDS, discard, draftOf, proposeFields, proposeFieldsTool, takeBackDraft } from './drafts.ts'
 import { asideOf, isAlone, markOf } from './src/life.ts'
 import { briefOf } from './src/brief.ts'
 import { ASKED_CAME, type AskedToStart } from './src/asked.ts'
 import { changeIn, changeOutcome, replaceOutcomes } from './src/doneWhen.ts'
 
 import { JOURNEYS_KEEP, listedBy, type Keeper } from './keeper.ts'
-import { LIMITS, PART_ID, PLACE_TOKEN, PLACE_TOKEN_ARG, manifestSchema, slugFrom, type Manifest } from 'kehikot-module-protocol'
+import { DRAFT_ID, LIMITS, PART_ID, PLACE_TOKEN, PLACE_TOKEN_ARG, manifestSchema, slugFrom, toolsForCaller, type Manifest } from 'kehikot-module-protocol'
 import { planStepIds, stepPart } from './src/part.ts'
 import { ID, MANIFEST as DECLARED, VERSION } from './manifest.ts'
 import { serveFrom, skillAt, skillDeclarations } from './skills.ts'
@@ -2928,7 +2929,7 @@ export async function answer(
     return ok({ ok: true, ...(await workStages(project, refs)) })
   }
 
-  const reply = (await callerStepRoute(method, path, asked, sent)) ?? (await lifeRoute(method, path, sent, ticket)) ?? (await asking(method, path, asked, sent)) ?? answerAt(method, path, asked, sent, ticket)
+  const reply = (await draftRoute(method, path, asked, sent, ticket)) ?? (await callerStepRoute(method, path, asked, sent)) ?? (await lifeRoute(method, path, sent, ticket)) ?? (await asking(method, path, asked, sent)) ?? answerAt(method, path, asked, sent, ticket)
   if (path === '/mcp' && method === 'POST' && sent?.method === 'tools/list') await withCallerTools(reply, asked)
   if (!reply || notes.length === 0) return reply
   const said = reply.body as Record<string, unknown> | null
@@ -3004,11 +3005,43 @@ async function callerStepRoute(method: string, path: string, query: URLSearchPar
   return ok({ jsonrpc: '2.0', id: (body.id as number | string | undefined) ?? null, result: await callCallerTool(name, query, args) })
 }
 
-/** `tools/list` with the caller-step tools, for a conversation started for a step only (`callerTools`). */
+/** `tools/list` with the caller-step tools, for a conversation started for a step only (`callerTools`), and `propose_fields` for one started to prepare a draft of this module's (protocol 2.126.0). */
 async function withCallerTools(reply: Reply | null, query: URLSearchParams): Promise<void> {
   const result = (reply?.body as { result?: { tools?: unknown[] } } | null)?.result
   if (!result || !Array.isArray(result.tools)) return
-  result.tools = [...result.tools, ...(await listedFor(query).catch(() => []))]
+  const place = placeTokenOf(query) ? await DRAFT_HOST.place(query).catch(() => null) : null
+  result.tools = [...result.tools, ...(await listedFor(query).catch(() => [])), ...toolsForCaller([proposeFieldsTool()], place, ID)]
+}
+
+/**
+ * Preparing (protocol 2.126.0, `drafts.ts`): the agent's door tool `propose_fields`, and the page's reads and acts on a
+ * draft — read what the agent proposed, take one change back, throw the draft away. Null for any other request.
+ */
+async function draftRoute(method: string, path: string, query: URLSearchParams, body: Record<string, unknown> | null, ticket: string | null): Promise<Reply | null> {
+  if (path === '/mcp' && method === 'POST' && body?.method === 'tools/call') {
+    const params = (body.params ?? {}) as { name?: unknown; arguments?: unknown }
+    if (params.name !== PROPOSE_FIELDS) return null
+    const args = params.arguments && typeof params.arguments === 'object' && !Array.isArray(params.arguments) ? (params.arguments as Record<string, unknown>) : {}
+    return ok({ jsonrpc: '2.0', id: (body.id as number | string | undefined) ?? null, result: await proposeFields(query, args) })
+  }
+  if (path === '/api/draft' && method === 'GET') {
+    const project = str(query.get('project'), MAX_PROJECT)
+    const id = str(query.get('id'), 64)
+    if (!project || !DRAFT_ID.test(id)) return bad('which draft?')
+    return ok({ ok: true, draft: draftOf(project, id) })
+  }
+  if ((path === '/api/draft/take-back' || path === '/api/draft/discard') && method === 'POST') {
+    if (!body) return bad('that was not a request')
+    const refused = pageRefused(body, ticket)
+    if (refused) return refused
+    const project = str(body.project, MAX_PROJECT)
+    const id = str(body.id, 64)
+    if (!project || !DRAFT_ID.test(id)) return bad('which draft?')
+    if (path === '/api/draft/discard') return ok({ ok: true, had: discard(project, id) })
+    const out = takeBackDraft(project, id, str(body.change, 40))
+    return out.ok ? ok({ ok: true, draft: out.draft }) : bad(out.why, 409)
+  }
+  return null
 }
 
 /** A call of a tool that asks the host (`ask` in `TOOLS`), answered; null for anything else, which `answerAt` answers. */

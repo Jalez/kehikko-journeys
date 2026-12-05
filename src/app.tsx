@@ -9,6 +9,7 @@ import { NOUN, anchorOf, indexed, type Shown } from './focus.ts'
 import {
   addTarget,
   addressOpener,
+  callServiceFor,
   canStart,
   begin,
   clearPick,
@@ -31,6 +32,8 @@ import type { JourneyView, Live } from './kinds.ts'
 import { cardsUnder } from './live/lookup.ts'
 import { pickedState } from './refs.ts'
 import { Editor } from './view/editor.tsx'
+import { DraftBox, useDraft } from './view/draft.tsx'
+import { closeDraft, openDraft } from './draft.ts'
 import { Everything } from './view/everything.tsx'
 import { NO_PROJECT_SAID, NoJourneys, Trouble, UNHOSTED_SAID } from './view/nowhere.tsx'
 import { Picker } from './view/picker.tsx'
@@ -652,7 +655,7 @@ function Plan({
           No steps have been written for this journey yet. Nothing is hidden and nothing is elsewhere — there simply
           are none.
         </p>
-        <Adding at={1} open={adding} forPart={addingFor} free={free} first />
+        <Adding at={1} open={adding} forPart={addingFor} free={free} journey={journey} first />
       </>
     )
   }
@@ -695,7 +698,7 @@ function Plan({
       {/* Not under a focus. A step written here is a part of its own, which
           is not one of the picked ones: it would vanish the moment it is
           saved — kept, but a strange answer to "add a step". */}
-      {!narrowed && <Adding at={journey.steps.length + 1} open={adding} forPart={addingFor} free={free} />}
+      {!narrowed && <Adding at={journey.steps.length + 1} open={adding} forPart={addingFor} free={free} journey={journey} />}
     </>
   )
 }
@@ -712,11 +715,14 @@ function Plan({
  */
 function Adding({
   at,
-  open,
+  open: editing,
   forPart,
   free,
+  journey,
   first = false,
 }: {
+  /** The journey a new step goes into, or whose next steps are prepared (protocol 2.126.0, `DraftBox`). */
+  journey: JourneyView
   at: number
   open: boolean
   /** The part the open editor's step is for, or null: a step for a part that does not exist yet. */
@@ -726,6 +732,10 @@ function Adding({
   first?: boolean
 }) {
   const part = free.find((one) => one.id === forPart) ?? null
+  /* A new step, or the epic's next steps, is a draft (protocol 2.126.0): nothing exists until Start. */
+  const draft = useDraft()
+  const open = editing || draft.open !== null
+  const toggle = () => (draft.open ? void closeDraft(callServiceFor) : editing ? setAdding(false) : openDraft('step', journey.slug, at))
   return (
     <section data-adding={at} className={first ? 'mt-2' : 'mt-1 border-t pt-2.5'}>
       <span className="flex flex-wrap items-baseline gap-2">
@@ -735,10 +745,15 @@ function Adding({
           size="container"
           className={first ? undefined : 'text-muted-foreground'}
           aria-expanded={open}
-          onClick={() => setAdding(!open)}
+          onClick={toggle}
         >
           {open ? 'close' : first ? 'write the first step' : 'add a step'}
         </Button>
+        {!open && !first && (
+          <Button type="button" variant="ghost" size="container" data-prepare-next className="text-muted-foreground" title="A draft of this epic’s next steps, which an agent can prepare. Nothing exists until you press Start." onClick={() => openDraft('epic', journey.slug, at)}>
+            prepare its next steps
+          </Button>
+        )}
         {/*
           A part somebody added in the host's picker has no step until one is
           written for it. One quiet control, here where a step is added and
@@ -779,7 +794,13 @@ function Adding({
         )}
         {open && part && <span className="text-[0.8rem] text-muted-foreground">the step of “{part.name}”</span>}
       </span>
-      {open && (
+      {!draft.open && draft.closed && (
+        <p data-draft-closed className="mt-1 text-[0.8rem] text-muted-foreground">
+          {draft.closed}
+        </p>
+      )}
+      {draft.open && <DraftBox journeyTitle={journey.title || journey.slug} />}
+      {editing && !draft.open && (
         <Editor
           key={addTarget(part?.id ?? null)}
           step={{ title: part?.name ?? '', body: '', refs: [], notes: [] }}

@@ -131,6 +131,11 @@ function stubStore() {
     if (store.life && init?.method === 'POST' && /^\/api\/(step\/(close|reopen|aside|move-out|drop)|journey\/epic|change\/(take-back|put-away)|ask\/(close|not-yet))$/.test(path)) {
       return new Response(JSON.stringify(store.life(path, JSON.parse(String(init.body)) as Record<string, unknown>)), { headers: { 'content-type': 'application/json' } })
     }
+    /* Protocol 2.126.0: a draft's reads and acts (`drafts.ts`), recorded and answered as the server would with nothing proposed. */
+    if (path.startsWith('/api/draft')) {
+      if (init?.method === 'POST') store.arranged.push({ path, body: JSON.parse(String(init.body)) as Record<string, unknown> })
+      return new Response(JSON.stringify(path === '/api/draft/discard' ? { ok: true, had: false } : { ok: true, draft: null }), { headers: { 'content-type': 'application/json' } })
+    }
     let refusal: string | null = null
     let said = 'Began probe from what the host holds for that epic: 2 steps.'
     const record = () => ({ ...store.journey, groups: (store.journey as { groups?: unknown[] }).groups ?? [] }) as unknown as Divided
