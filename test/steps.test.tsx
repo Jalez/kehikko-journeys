@@ -4,6 +4,7 @@ import { MESSAGE, type EpicPart } from 'kehikot-module-protocol'
 
 import { App, BUSY_SAID } from '../src/app.tsx'
 import { PARTS_REF } from '../wire/methods.ts'
+import { resetDraft } from '../src/draft.ts'
 import { mailbox } from 'kehikot-module-protocol/client'
 
 import { JOURNEY, settle, started, store, stubHost, type Wire } from './host.ts'
@@ -698,5 +699,56 @@ describe('a host asking where this epic is divided into parts', () => {
     const { walk } = await framed()
     expect(await walk('w4')).toMatchObject({ found: true })
     expect(document.querySelector('[data-begin]')).not.toBeNull()
+  })
+})
+
+/* ---------------------------------------------------------------- protocol 2.126.0: a new step starts as a draft */
+
+describe('“add a step” opens a draft: nothing exists until Start, and Close throws it away and says so', () => {
+  const press = (text: string) => fireEvent.click([...document.querySelectorAll('button')].find((one) => one.textContent === text)!)
+  const draftTitle = () => document.querySelector('[data-draft-field="title"] input') as HTMLInputElement
+  afterEach(() => resetDraft())
+
+  test('Start makes the step as written', async () => {
+    store.journey = SIMPLE
+    await framed()
+    press('add a step')
+    await settle()
+    expect(document.querySelector('[data-draft-kind="step"]')).not.toBeNull()
+    expect(document.querySelector('[data-draft]')!.textContent).toContain('Nothing exists until you press Start.')
+    expect((document.querySelector('[data-draft-start]') as HTMLButtonElement).disabled).toBe(true)
+    expect(document.querySelector('[data-draft-prepare]')).not.toBeNull()
+    expect(sent('/api/step')).toEqual([])
+    fireEvent.change(draftTitle(), { target: { value: 'A reader can check the instruments' } })
+    fireEvent.change(document.querySelector('[data-draft-field="doneWhen"] textarea')!, { target: { value: 'The numbers match' } })
+    fireEvent.click(document.querySelector('[data-draft-start]')!)
+    await settle()
+    await settle()
+    expect(sent('/api/step').at(-1)).toMatchObject({ title: 'A reader can check the instruments', doneWhen: [{ text: 'The numbers match' }] })
+    expect(document.querySelector('[data-draft]')).toBeNull()
+    expect(document.querySelector('[data-draft-closed]')?.textContent).toBe('The step was made as written.')
+  })
+
+  test('Close throws it away, says so, and makes nothing', async () => {
+    store.journey = SIMPLE
+    await framed()
+    press('add a step')
+    await settle()
+    fireEvent.change(draftTitle(), { target: { value: 'Never made' } })
+    fireEvent.click(document.querySelector('[data-draft-close]')!)
+    await settle()
+    expect(document.querySelector('[data-draft]')).toBeNull()
+    expect(document.querySelector('[data-draft-closed]')?.textContent).toBe('The draft was thrown away; nothing was made.')
+    expect(sent('/api/step')).toEqual([])
+    expect(sent('/api/draft/discard')).toHaveLength(1)
+  })
+
+  test('“prepare its next steps” opens a draft of the epic’s steps and the manager’s words', async () => {
+    store.journey = SIMPLE
+    await framed()
+    press('prepare its next steps')
+    await settle()
+    expect(document.querySelector('[data-draft-kind="epic"]')).not.toBeNull()
+    expect([...document.querySelectorAll('[data-draft-field]')].map((one) => one.getAttribute('data-draft-field'))).toEqual(['steps', 'words'])
   })
 })

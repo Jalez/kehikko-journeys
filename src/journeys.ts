@@ -1069,7 +1069,7 @@ async function whileWriting<T>(work: () => Promise<T>): Promise<T> {
  */
 export function saveStep(
   position: number,
-  fields: { title: string; body: string; refs: string[]; notes: string[]; name?: string },
+  fields: { title: string; body: string; refs: string[]; notes: string[]; name?: string; doneWhen?: { text: string }[]; kind?: string },
   how: { part?: string | null; make?: boolean } = {},
 ): Promise<void> {
   return whileWriting(() => savingStep(position, fields, how))
@@ -1077,7 +1077,7 @@ export function saveStep(
 
 async function savingStep(
   position: number,
-  fields: { title: string; body: string; refs: string[]; notes: string[]; name?: string },
+  fields: { title: string; body: string; refs: string[]; notes: string[]; name?: string; doneWhen?: { text: string }[]; kind?: string },
   how: { part?: string | null; make?: boolean },
 ): Promise<void> {
   const being = state.journey
@@ -1540,6 +1540,11 @@ async function writingGate(path: string, body: Record<string, unknown>): Promise
 export const START_TOO_OLD = 'A step cannot be started from here: this Kehikot is too old to start an agent for a module. Update Kehikot to use Start.'
 
 /** Whether this host answers the call: its greeting says so. Never guessed. */
+/** Protocol 2.126.0 (`src/draft.ts`): another module's service, asked of the host on the person's press. */
+export function callServiceFor(body: { service: string; op: string; body: Record<string, unknown> }): Promise<unknown> {
+  return host.request(CALL_SERVICE, body)
+}
+
 export function canStart(standing: HostStanding = host.get()): boolean {
   return standing.where === 'hosted' && standing.answers?.includes(CALL_SERVICE) === true
 }
