@@ -3,22 +3,32 @@ import { isAbsolute, join } from 'node:path'
 import { z } from 'zod'
 
 import {
+  HOLDINGS_FILE,
   KEHIKOT_DIR,
+  PLAN_FILE,
+  flatten,
   journeyGroupSchema,
   journeyRecordSchema,
   journeyStepSchema,
   journeysDocumentSchema,
   moduleDir,
   moduleFile,
+  nodeOf,
+  rooted,
+  spaceOfHeld,
+  spaceOwnIn,
   stepsFromSchema as recordStepsFromSchema,
   within,
+  type SpaceOwn,
+  type SubtreeNode,
 } from 'kehikot-module-protocol'
-import { writeHoldings } from 'kehikot-module-protocol/serve'
+import { copyIntoTree, ensureModuleDir, movedIntoTree, projectOnTree, writeHoldings, writeSpaceHoldings, writeSpaceOwn } from 'kehikot-module-protocol/serve'
 
 import { JOURNEYS_KEEP, keeperFrom, type Keeper } from './keeper.ts'
 import { ID } from './manifest.ts'
 import { mirrored, simplified, type Fate, type Finding } from './parts.ts'
 import { backfill, backfillOnce, publishPlan } from './plans.ts'
+import { idsOfKey, isJourneyKey, keyOf, treeOf, type TreeAt } from './spaces.ts'
 import { gated } from './src/gates.ts'
 import { stepPart } from './src/part.ts'
 
@@ -207,23 +217,27 @@ export const FILE = 'journeys'
  * called on the write path only, so opening a container against a project never
  * leaves a folder in somebody's repository they did not ask for.
  */
-export function dataFile(projectPath: string | null | undefined): { path: string | null; trouble: string | null } {
+export function dataFile(projectPath: string | null | undefined, key = ''): { path: string | null; trouble: string | null } {
   const root = projectRoot(projectPath)
   if (root === null) return { path: null, trouble: null }
   if ('trouble' in root) return { path: null, trouble: root.trouble }
+  const at = layoutOf(root.path)
+  if ('trouble' in at) return { path: null, trouble: at.trouble }
+  /* On the tree: the file of the space the key names, in that space's own folder. Flat: the one file. */
+  const ids = at.tree ? idsOfKey(key) : null
 
   /* Both levels, because either can be the symlink. `.kehikot` pointing out of
      the project takes every module's data with it; `.kehikot/journeys` pointing
      out takes this one's. Only what exists can be resolved, and only what exists
      can escape — a folder that is not there yet cannot be a symlink to somewhere
      else, which is why `makeDir` asks again after creating them. */
-  for (const dir of [join(root.path, KEHIKOT_DIR), moduleDir(root.path, ID)]) {
+  for (const dir of [join(root.path, KEHIKOT_DIR), ids ? moduleDir(root.path, ID, ids) : moduleDir(root.path, ID)]) {
     if (dir !== null && existsSync(dir)) {
       const escaped = escapes(root.path, dir)
       if (escaped) return { path: null, trouble: escaped }
     }
   }
-  const path = moduleFile(root.path, ID, FILE)
+  const path = ids ? moduleFile(root.path, ID, FILE, ids) : moduleFile(root.path, ID, FILE)
   if (path !== null && existsSync(path)) {
     const escaped = escapes(root.path, path)
     if (escaped) return { path: null, trouble: escaped }
@@ -232,17 +246,36 @@ export function dataFile(projectPath: string | null | undefined): { path: string
 }
 
 /**
- * Make the folder, and tell the project's `.gitignore` about it — once.
- *
- * Called before a write and not before a read, so that looking at a project
- * never changes it.
+ * This module's folder for what is the whole project's (the kinds of work, the changes that can be taken back,
+ * the asks, the starts asked for): Root's own folder once this module has moved into the tree of spaces
+ * (`.kehikot/modules/journeys/`), the flat `.kehikot/journeys/` before that. Root is the project's space, so what
+ * is the project's is Root's. Null when there is no project.
  */
-export function makeDir(projectPath: string | null | undefined): { dir: string | null; trouble: string | null } {
+export function folderOf(root: string | null): string | null {
+  if (root === null) return null
+  return movedIntoTree(root, ID) ? moduleDir(root, ID, []) : moduleDir(root, ID)
+}
+
+export function makeDir(projectPath: string | null | undefined, key: string | null = null): { dir: string | null; trouble: string | null } {
   const root = projectRoot(projectPath)
   if (root === null) return { dir: null, trouble: null }
   if ('trouble' in root) return { dir: null, trouble: root.trouble }
 
-  const dir = moduleDir(root.path, ID)
+  /* A journey's folder is its space's (`key`); with no key, the project's own (`folderOf`). On the tree only this
+     module's folder is made, inside a space folder the host made (`ensureModuleDir`); a space with no folder is
+     refused, never made here. */
+  let dir: string | null
+  if (key !== null) {
+    const at = layoutOf(root.path)
+    if ('trouble' in at) return { dir: null, trouble: at.trouble }
+    if (at.tree) {
+      try {
+        dir = ensureModuleDir(root.path, ID, idsOfKey(key))
+      } catch (error) {
+        return { dir: null, trouble: error instanceof Error ? error.message : String(error) }
+      }
+    } else dir = moduleDir(root.path, ID)
+  } else dir = folderOf(root.path)
   if (dir === null) return { dir: null, trouble: null }
 
   /* Whether the `.kehikot` folder is new decides whether the `.gitignore` is
@@ -282,6 +315,72 @@ export function makeDir(projectPath: string | null | undefined): { dir: string |
    */
   void fresh
   return { dir, trouble: null }
+}
+
+/**
+ * How this project keeps its journeys: the flat file (`tree: null`), or one file per space on the tree of spaces
+ * (`tree`: what the host said of it), or a sentence for why it cannot be read now.
+ *
+ * On the tree, the flat file moves in once, the first time it is read there (`moveIntoTree`): each epic's journey
+ * into the space that holds the epic now, the project's own files into Root's folder, the flat folder kept. Until
+ * the host has said what the tree is, a project on it is neither read nor written: a journey cannot be found in a
+ * space nobody named, and walking the folders instead would be a second walk of the tree.
+ */
+export type Layout = { tree: TreeAt | null } | { trouble: string }
+
+export const NO_TREE =
+  'this project keeps its journeys in its tree of spaces, and no Kehikot host has said what that tree is, so nothing '
+  + 'was read or written. Open the project in Kehikot.'
+
+export function layoutOf(root: string): Layout {
+  if (!projectOnTree(root)) return { tree: null }
+  const at = treeOf(root)
+  if (!at) return { trouble: NO_TREE }
+  const moved = moveIntoTree(root, at)
+  return moved ? { trouble: moved } : { tree: at }
+}
+
+/** What this module keeps beside its journeys that is the whole project's, moved into Root's folder as it is. */
+const projectFiles = (): string[] => ['kinds.json', 'local', `${BEFORE}.json`]
+
+/**
+ * The flat folder moved into the tree, once, through the protocol's one move (staged, read back, switched by
+ * `moved.json` last; the flat folder is kept for the person to remove). Each epic's journey goes, as it is on disk,
+ * into the space that holds that epic now (`spaceOfHeld`), filed there under that space's own id; the project's
+ * own files (`projectFiles`) go to Root. A journey whose epic is in no space any more is not moved: it stays in the
+ * flat file, untouched, and nothing on the tree shows it. What the journeys publish (their plans and holdings) is
+ * not moved: it is published again, per space, from the journeys (`backfill`). Null when moved (or there was
+ * nothing to move, or it moved before), else why not.
+ */
+export function moveIntoTree(root: string, at: TreeAt): string | null {
+  if (movedIntoTree(root, ID)) return null
+  const flat = moduleFile(root, ID, FILE)
+  let journeys: Record<string, unknown> = {}
+  let version: unknown = 1
+  if (flat !== null && existsSync(flat)) {
+    try {
+      const raw = JSON.parse(readFileSync(flat, 'utf8')) as Record<string, unknown>
+      version = raw.version ?? 1
+      if (raw.journeys && typeof raw.journeys === 'object' && !Array.isArray(raw.journeys)) journeys = raw.journeys as Record<string, unknown>
+    } catch (e) {
+      return `${flat} could not be read (${e instanceof Error ? (e.message.split('\n')[0] ?? '') : String(e)}), so the journeys were not moved into the tree of spaces and nothing was read. Fix or move it.`
+    }
+  }
+  const from = `${FILE}.json`
+  const pieces: { from: string; text?: string; to: { space: string[]; path: string } }[] = []
+  const placed = new Set<string>()
+  for (const [slug, record] of Object.entries(journeys)) {
+    if (!isSlug(slug) || !record || typeof record !== 'object' || Array.isArray(record)) continue
+    const held = spaceOfHeld(at.holds, slug)
+    const ids = held && nodeOf(at.tree, held) ? [...held] : nodeOf(at.tree, [slug]) ? [slug] : null
+    if (!ids || placed.has(keyOf(ids))) continue
+    placed.add(keyOf(ids))
+    const own = ids.at(-1)!
+    pieces.push({ from, text: `${JSON.stringify({ version, journeys: { [own]: { ...(record as object), slug: own } } }, null, 2)}\n`, to: { space: ids, path: from } })
+  }
+  for (const name of projectFiles()) pieces.push({ from: name, to: { space: [], path: name } })
+  const done = copyIntoTree(root, ID, pieces)
+  return done.outcome === 'refused' ? done.why : null
 }
 
 /** The project, resolved — or null for "no project", or a sentence for a refusal. */
@@ -488,6 +587,12 @@ export const quizSchema = z
  * its parent does.
  */
 export const journeySchema = journeyRecordSchema.extend({
+  /**
+   * The journey's key: its space's ids joined by `/`, Root's being `''` (`spaces.ts`). An epic's slug is its
+   * top-level space's key, so a flat file's records are unchanged. On the tree a record is filed in its space's own
+   * file under that space's own id, and says that id; it is read back as its key.
+   */
+  slug: z.string().refine(isJourneyKey, 'a journey is named by its space'),
   /** Shown under the title; the date the narrative was last thought through. */
   written: z.string().optional(),
   /** Short label for the tab. Falls back to the title. */
@@ -748,53 +853,109 @@ export interface Unsettled {
 export const BEFORE = 'journeys.before-parts'
 
 export function held(projectPath: string | null | undefined): Held {
-  const { held: store, raw } = read(projectPath)
+  const { held: store, disk } = read(projectPath)
   /* The first read of a project in this process publishes the plan of every
      journey `steps.json` does not have yet (`plans.ts`): a host reads that file
      instead of this one for every epic once it exists. Only into a folder that
      is already there, because there is only something to publish when this
      file is; and each record as the file has it, which is what a host read. */
-  if (raw !== null && Object.keys(store.journeys).length) backfillOnce(projectPath, () => onDisk(raw, store))
+  if (disk !== null && Object.keys(store.journeys).length) backfillOnce(projectPath, () => disk)
   return store
 }
 
 /**
- * The file read ONCE, two ways: what this app understands of it, and what is
- * actually in it.
- *
- * `held` is the first and is what every reader gets. `raw` is the second —
- * the document exactly as `JSON.parse` returned it, null when there is no file
- * yet or none that could be read — and it exists for `writeJourney` alone,
- * which writes the one record it was handed into THAT and not into a document
- * rebuilt from the parse. Both come from one `readFileSync`, because two reads
- * of one file are two different files if anything writes between them.
+ * Where each journey is read from: its key, the file, and the entry in that file's `journeys` it is filed under.
+ * Flat: every entry of the one file, each under its slug, which is its key. On the tree: every space of the
+ * project, Root first, in the tree's order — THE walk, the protocol's (`rooted`, `flatten`) — each space's own
+ * file, the entry under the space's own id (Root's being `''`). The same at every depth.
  */
-function read(projectPath: string | null | undefined): { held: Held; raw: Record<string, unknown> | null } {
-  const { path, trouble } = dataFile(projectPath)
-  if (trouble) return { held: { journeys: {}, from: null, nowhere: false, trouble, unsettled: {}, keepers: {} }, raw: null }
-  if (path === null) return { held: { journeys: {}, from: null, nowhere: true, trouble: null, unsettled: {}, keepers: {} }, raw: null }
-  if (!existsSync(path)) return { held: { journeys: {}, from: path, nowhere: false, trouble: null, unsettled: {}, keepers: {} }, raw: null }
+interface Place {
+  key: string
+  file: string
+  entry: string
+  /** The space, on the tree; null for the flat file. */
+  node: SubtreeNode | null
+}
 
+/** One document off the disk: what is in it as `JSON.parse` returned it and what this app understands of it, or why not. */
+function readDocument(path: string): { raw: Record<string, unknown>; parsed: Document } | { trouble: string } | null {
+  if (!existsSync(path)) return null
   try {
     const raw: unknown = JSON.parse(readFileSync(path, 'utf8'))
     const parsed = documentSchema.parse(raw)
+    /* `documentSchema` has just accepted it, so it is an object. */
+    return { raw: raw as Record<string, unknown>, parsed }
+  } catch (e) {
+    return {
+      trouble:
+        `${path} could not be read (${e instanceof Error ? (e.message.split('\n')[0] ?? '') : String(e)}), so no `
+        + 'journey is being shown and nothing will be written over it. Every step and every sentence in that file is '
+        + 'recoverable: fix or move it.',
+    }
+  }
+}
+
+/**
+ * The files read ONCE each, two ways: what this app understands of them, and what is actually in them.
+ *
+ * `held` is the first and is what every reader gets. `disk` is the second —
+ * each journey's record exactly as `JSON.parse` returned it, by key, null when
+ * no file could be read — and it is what `plans.ts` publishes from: the record
+ * as a host read it. Each file comes from one `readFileSync`, because two reads
+ * of one file are two different files if anything writes between them.
+ */
+function read(projectPath: string | null | undefined): { held: Held; disk: Record<string, unknown> | null } {
+  const empty = (over: Partial<Held>): { held: Held; disk: null } => ({
+    held: { journeys: {}, from: null, nowhere: false, trouble: null, unsettled: {}, keepers: {}, ...over },
+    disk: null,
+  })
+  const { path: from, trouble } = dataFile(projectPath)
+  if (trouble) return empty({ trouble })
+  if (from === null) return empty({ nowhere: true })
+  const root = projectOf(projectPath)!
+  const at = layoutOf(root)
+  if ('trouble' in at) return empty({ from, trouble: at.trouble })
+
+  const files: { file: string; node: SubtreeNode | null }[] = at.tree
+    ? flatten(rooted(at.tree.tree)).map(({ node }) => ({ file: moduleFile(root, ID, FILE, node.ids)!, node }))
+    : [{ file: from, node: null }]
+  const journeys: Record<string, Journey> = {}
+  const unsettled: Record<string, Unsettled> = {}
+  const keepers: Record<string, Keeper> = {}
+  const disk: Record<string, unknown> = {}
+  let any = false
+  for (const { file, node } of files) {
+    if (node && existsSync(file)) {
+      const escaped = escapes(root, file)
+      if (escaped) return empty({ from, trouble: escaped })
+    }
+    const document = readDocument(file)
+    if (document === null) continue
+    if ('trouble' in document) return empty({ from, trouble: document.trouble })
+    any = true
+    const raws = document.raw.journeys && typeof document.raw.journeys === 'object' ? (document.raw.journeys as Record<string, unknown>) : {}
     /* A key that is not a slug is dropped rather than refused, and this is the
        one place in the read that shrugs. A hand-edited file with a stray key is
        not a corrupt store, and taking a whole project's journeys away over one
        is a worse answer than ignoring it — the journey it named could never be
-       opened anyway, because every door asks `isSlug` before it asks for it. */
-    const journeys: Record<string, Journey> = {}
-    const unsettled: Record<string, Unsettled> = {}
-    const keepers: Record<string, Keeper> = {}
-    for (const [slug, journey] of Object.entries(parsed.journeys)) {
-      if (!isSlug(slug)) continue
-      const keeper = keeperOf(projectPath, slug)
-      keepers[slug] = keeper
+       opened anyway, because every door asks `isJourneyKey` before it asks for it.
+       On the tree, a space's file holds its own journey under its own id; any
+       other entry is carried by a write and never read. */
+    const places: Place[] = node
+      ? Object.hasOwn(document.parsed.journeys, node.id) ? [{ key: keyOf(node.ids), file, entry: node.id, node }] : []
+      : Object.keys(document.parsed.journeys).filter(isSlug).map((slug) => ({ key: slug, file, entry: slug, node: null }))
+    for (const place of places) {
+      const journey = document.parsed.journeys[place.entry]!
+      const keeper = place.node ? keeperOfNode(place.node) : keeperOf(projectPath, place.key)
+      keepers[place.key] = keeper
+      disk[place.key] = Object.hasOwn(raws, place.entry) ? raws[place.entry] : journey
       /* Where the host keeps the list, the record's `groups` say nothing
          about the parts and are not read: the steps are the steps, each in
-         the part it names. */
+         the part it names. On the tree the host always keeps it: a space's
+         parts are its children. */
       if (keeper.by === 'host') {
-        journeys[slug] = gated(journey).record
+        const record = { ...gated(journey).record, slug: place.key }
+        journeys[place.key] = place.node ? withOwnFacts(root, place.node, record) : record
         continue
       }
       /* The older shape of parts is read as the simple one, here and so for
@@ -802,37 +963,84 @@ function read(projectPath: string | null | undefined): { held: Held; raw: Record
          keyed by steps and sentences is read as gates the same way: here,
          for every reader, and stored by the next write of that journey. */
       const simple = simplified(journey)
-      journeys[slug] = gated(simple.record).record
-      if (simple.changed) unsettled[slug] = { findings: simple.findings, fates: simple.fates, gone: simple.gone }
-    }
-    /* `documentSchema` has just accepted it, so it is an object. */
-    return { held: { journeys, from: path, nowhere: false, trouble: null, unsettled, keepers }, raw: raw as Record<string, unknown> }
-  } catch (e) {
-    return {
-      held: {
-        journeys: {},
-        from: path,
-        nowhere: false,
-        trouble:
-          `${path} could not be read (${e instanceof Error ? (e.message.split('\n')[0] ?? '') : String(e)}), so no `
-          + 'journey is being shown and nothing will be written over it. Every step and every sentence in that file is '
-          + 'recoverable: fix or move it.',
-        unsettled: {},
-        keepers: {},
-      },
-      raw: null,
+      journeys[place.key] = gated(simple.record).record
+      if (simple.changed) unsettled[place.key] = { findings: simple.findings, fates: simple.fates, gone: simple.gone }
     }
   }
+  return { held: { journeys, from, nowhere: false, trouble: null, unsettled, keepers }, disk: any ? disk : null }
 }
 
 /**
- * Every journey this app can read, as the file says it — the record on disk,
- * not this app's reading of an older shape — by slug. What `plans.ts`
- * publishes from: the same records a host read before there was a plan file.
+ * On the tree, who keeps a space's parts: the host, and they are the space's children. The same at every depth;
+ * a journey's step is in a part when it names one of them.
  */
-function onDisk(document: Record<string, unknown>, store: Held): Record<string, unknown> {
-  const journeys = document.journeys && typeof document.journeys === 'object' && !Array.isArray(document.journeys) ? (document.journeys as Record<string, unknown>) : {}
-  return Object.fromEntries(Object.keys(store.journeys).flatMap((slug) => (Object.hasOwn(journeys, slug) ? [[slug, journeys[slug]]] : [])))
+function keeperOfNode(node: SubtreeNode): Keeper {
+  return { by: 'host', list: node.children.map((child) => ({ id: child.id, name: child.name })) }
+}
+
+/** The fields of a step that are its space's own once it is a space (protocol 2.138.0's `SpaceOwn`). */
+const OWN_FIELDS = ['doneWhen', 'marked', 'aside', 'kind'] as const
+
+/** What a space holds of its own in this module's `steps.json` in its folder, or null when it holds nothing there. */
+export function ownOf(root: string, ids: readonly string[]): SpaceOwn | null {
+  try {
+    const file = moduleFile(root, ID, PLAN_FILE, ids)
+    if (file === null || !existsSync(file) || escapes(root, file)) return null
+    return spaceOwnIn((JSON.parse(readFileSync(file, 'utf8')) as { own?: unknown }).own)
+  } catch {
+    return null
+  }
+}
+
+/** The children of `node` a journey's steps are the steps of: a step naming one is that child space. */
+function childOf(node: SubtreeNode, step: unknown): SubtreeNode | null {
+  const part = stepPart(step)
+  return part === null ? null : (node.children.find((child) => child.id === part) ?? null)
+}
+
+/**
+ * A space's journey as every reader sees it: a step that is a child space carries what that child holds of its
+ * own — its outcomes, its mark, set aside and its kind — read from the child's own folder, where they are kept
+ * (`placeOwnFacts`). A child that holds none there yet (a journey written before the move) keeps what its step says.
+ */
+function withOwnFacts(root: string, node: SubtreeNode, journey: Journey): Journey {
+  const steps = journey.steps.map((step) => {
+    const child = childOf(node, step)
+    const own = child ? ownOf(root, child.ids) : null
+    if (!own) return step
+    const out: Record<string, unknown> = { ...step }
+    for (const field of OWN_FIELDS) {
+      if (own[field] !== undefined) out[field] = own[field]
+      else delete out[field]
+    }
+    return out as Step
+  })
+  return { ...journey, steps }
+}
+
+/**
+ * Before a space's journey is written on the tree: what each step that is a child space holds of its own goes into
+ * that child's own folder (`writeSpaceOwn`, beside its plan), and out of the step. A child whose folder could not
+ * take it keeps it on the step, so nothing is lost; the sentence says which.
+ */
+function placeOwnFacts(root: string, node: SubtreeNode, journey: Journey): { journey: Journey; unplaced: string | null } {
+  const failed: string[] = []
+  const steps = journey.steps.map((step) => {
+    const child = childOf(node, step)
+    if (!child) return step
+    const own: Record<string, unknown> = {}
+    for (const field of OWN_FIELDS) if ((step as Record<string, unknown>)[field] !== undefined) own[field] = (step as Record<string, unknown>)[field]
+    try {
+      writeSpaceOwn(root, ID, child.ids, Object.keys(own).length ? own : null)
+    } catch (error) {
+      failed.push(`${child.name} (${error instanceof Error ? error.message : String(error)})`)
+      return step
+    }
+    const out: Record<string, unknown> = { ...step }
+    for (const field of OWN_FIELDS) delete out[field]
+    return out as Step
+  })
+  return { journey: { ...journey, steps }, unplaced: failed.length ? `What ${failed.join(', ')} holds of its own stays on its step: its folder did not take it.` : null }
 }
 
 /** Every slug this project holds, sorted, so a list is the same list twice running. */
@@ -850,7 +1058,7 @@ export function slugs(store: Held): string[] {
  * second time to find out which of them it was in.
  */
 export function journeyIn(store: Held, slug: string): Journey | null {
-  if (!isSlug(slug)) return null
+  if (!isJourneyKey(slug)) return null
   return Object.hasOwn(store.journeys, slug) ? (store.journeys[slug] ?? null) : null
 }
 
@@ -936,12 +1144,15 @@ export type Written =
  * path is where "cannot" is worth one more line.
  */
 export function writeJourney(projectPath: string | null | undefined, journey: Journey): Written {
+  /* A journey's slug is its key: its space's (`spaces.ts`). On disk it is filed under its own entry (`placeOf`). */
+  const key = journey.slug
+  if (!isJourneyKey(key)) return { ok: false, error: 'that is not a journey name' }
   /* Gated on the way in as well as on the read: an older writer's `blockedBy` entry, keyed by a
      step's title, is a gate from the moment it is written and not from the next read. */
   const given = gated(journeySchema.parse(journey)).record
   /* Asked at the write, of the disk, and not taken from the caller: it is the
      one thing that decides whether `groups` is this app's to write. */
-  const keeper = keeperOf(projectPath, given.slug)
+  const keeper = keeperAt(projectPath, key)
   /* While this app keeps the list: one part to a step, whatever the caller
      did to the steps — a step added is given its part, a step removed takes
      its part with it. Every journey a caller holds came out of `read`, which
@@ -950,20 +1161,28 @@ export function writeJourney(projectPath: string | null | undefined, journey: Jo
      record goes in as it is: `groups` untouched, and no id made here. */
   const parsed = keeper.by === 'host' ? given : mirrored(given)
 
-  const { held: store, raw } = read(projectPath)
+  const { held: store, disk } = read(projectPath)
   if (store.nowhere) return { ok: false, error: NOWHERE }
   if (store.trouble) return { ok: false, error: `nothing was written. ${store.trouble}` }
+  const where = placeOf(projectPath, key)
+  if ('error' in where) return { ok: false, error: `nothing was written. ${where.error}` }
 
-  const made = makeDir(projectPath)
+  const made = makeDir(projectPath, key)
   if (made.trouble) return { ok: false, error: `nothing was written. ${made.trouble}` }
   if (made.dir === null) return { ok: false, error: NOWHERE }
 
   /* `dataFile` again rather than `store.from`, because `makeDir` has just
      created the directory and the fence has to be asked about the thing that
      now exists — not about the absence that was there when the read happened. */
-  const { path, trouble } = dataFile(projectPath)
+  const { path, trouble } = dataFile(projectPath, key)
   if (trouble) return { ok: false, error: `nothing was written. ${trouble}` }
   if (path === null) return { ok: false, error: NOWHERE }
+  const document0 = readDocument(path)
+  if (document0 && 'trouble' in document0) return { ok: false, error: `nothing was written. ${document0.trouble}` }
+  const raw = document0?.raw ?? null
+
+  /* On the tree, what each step that is a child space holds of its own is kept in that child's folder, not here. */
+  const placed = where.node ? placeOwnFacts(where.root, where.node, parsed) : { journey: parsed, unplaced: null }
 
   const before = raw ?? {}
   const others =
@@ -976,16 +1195,16 @@ export function writeJourney(projectPath: string | null | undefined, journey: Jo
      has none — it is read as 1, loosely, like everything about that field —
      and a save that added the key would be this app editing a line of a
      document nobody asked it to touch. */
-  const record = inTheOrderOf(others[parsed.slug], parsed)
-  const document = { ...(raw === null ? { version: 1 } : {}), ...before, journeys: { ...others, [parsed.slug]: record } }
+  const record = inTheOrderOf(others[where.entry], { ...placed.journey, slug: where.entry })
+  const document = { ...(raw === null ? { version: 1 } : {}), ...before, journeys: { ...others, [where.entry]: record } }
   documentSchema.parse(document)
 
   /* The record as it was, kept before the one that replaces it is written:
      if the second write fails, the first has cost nothing. */
   let settled: (Unsettled & { before: string }) | null = null
-  const unsettled = store.unsettled[parsed.slug]
-  if (unsettled && Object.hasOwn(others, parsed.slug)) {
-    const kept = keepBefore(made.dir, parsed.slug, others[parsed.slug], unsettled)
+  const unsettled = store.unsettled[key]
+  if (unsettled && Object.hasOwn(others, where.entry)) {
+    const kept = keepBefore(made.dir, key, others[where.entry], unsettled)
     if (!kept.ok) return { ok: false, error: `nothing was written. ${kept.error}` }
     settled = { ...unsettled, before: kept.path }
   }
@@ -995,8 +1214,8 @@ export function writeJourney(projectPath: string | null | undefined, journey: Jo
      the parts, and its steps as the protocol's plan (`plans.ts`) — and the plan
      of every other journey the plan file does not have yet, since a host reads
      that file for every epic once it exists. */
-  const unpublished = [publish(projectPath, parsed), publishPlan(projectPath, parsed.slug, record)].filter(Boolean).join(' ') || null
-  backfill(projectPath, onDisk(document, store))
+  const unpublished = [placed.unplaced, publish(projectPath, key, parsed), publishPlan(projectPath, key, record)].filter(Boolean).join(' ') || null
+  backfill(projectPath, { ...(disk ?? {}), [key]: record })
   return { ok: true, journey: parsed, settled, keeper, unpublished }
 }
 
@@ -1007,21 +1226,26 @@ export function writeJourney(projectPath: string | null | undefined, journey: Jo
  * person's journey is never removed by any door. Null when it is gone (or never was), else why not.
  */
 export function removeJourney(projectPath: string | null | undefined, slug: string): string | null {
-  if (!isSlug(slug)) return 'that is not a journey name'
-  const { held: store, raw } = read(projectPath)
+  if (!isJourneyKey(slug)) return 'that is not a journey name'
+  const { held: store } = read(projectPath)
   if (store.nowhere) return NOWHERE
   if (store.trouble) return `nothing was written. ${store.trouble}`
-  const { path, trouble } = dataFile(projectPath)
+  const where = placeOf(projectPath, slug)
+  if ('error' in where) return `nothing was written. ${where.error}`
+  const { path, trouble } = dataFile(projectPath, slug)
   if (trouble) return `nothing was written. ${trouble}`
+  const document0 = path === null ? null : readDocument(path)
+  if (document0 && 'trouble' in document0) return `nothing was written. ${document0.trouble}`
+  const raw = document0?.raw ?? null
   if (path === null || raw === null) return null
   const others = raw.journeys && typeof raw.journeys === 'object' && !Array.isArray(raw.journeys) ? { ...(raw.journeys as Record<string, unknown>) } : {}
-  if (!Object.hasOwn(others, slug)) return null
-  delete others[slug]
+  if (!Object.hasOwn(others, where.entry)) return null
+  delete others[where.entry]
   const document = { ...raw, journeys: others }
   documentSchema.parse(document)
   writeFileSync(path, `${JSON.stringify(document, null, 2)}\n`)
   try {
-    writeHoldings(projectPath, ID, slug, {})
+    publishHoldings(projectPath, slug, {})
   } catch {
     /* A publication the next write makes again; the journey is gone either way. */
   }
@@ -1046,9 +1270,9 @@ export function removeJourney(projectPath: string | null | undefined, slug: stri
  * fails: the file is a publication the next write makes again. The sentence
  * that comes back is for the caller to say.
  */
-function publish(projectPath: string | null | undefined, journey: Journey): string | null {
+function publish(projectPath: string | null | undefined, key: string, journey: Journey): string | null {
   try {
-    writeHoldings(projectPath, ID, journey.slug, holdingsOf(journey))
+    publishHoldings(projectPath, key, holdingsOf(journey))
     return null
   } catch (error) {
     return `What its steps hold for their parts could not be published (${error instanceof Error ? error.message : String(error)}).`
@@ -1060,6 +1284,57 @@ function publish(projectPath: string | null | undefined, journey: Journey): stri
  * `{ <part id>: { documents: [], refs } }`, for every part whose step names a
  * reference. Exactly what `parts.json` then says for the epic.
  */
+/** Where one journey is written: the project, the entry in its file, and its space on the tree (null: the flat file). */
+export type Where = { root: string; entry: string; node: SubtreeNode | null } | { error: string }
+
+/**
+ * Where the journey with this key is kept, or why it cannot be. On the tree: the space the key names, which must be
+ * in the tree the host said, at any depth, Root included. Flat: an epic's slug, the only journeys that layout has.
+ */
+export function placeOf(projectPath: string | null | undefined, key: string): Where {
+  const root = projectOf(projectPath)
+  if (root === null) return { error: NOWHERE }
+  if (!isJourneyKey(key)) return { error: 'that is not a journey name' }
+  const at = layoutOf(root)
+  if ('trouble' in at) return { error: at.trouble }
+  if (!at.tree) {
+    return isSlug(key)
+      ? { root, entry: key, node: null }
+      : { error: `this project keeps one journey per epic until Kehikot moves it to the tree of spaces, so there is no journey for "${key || 'Root'}" here yet.` }
+  }
+  const node = nodeOf(at.tree.tree, idsOfKey(key))
+  return node
+    ? { root, entry: node.id, node }
+    : { error: `"${key}" is not a space in this project's tree of spaces any more. Read the tree again and name the space where it is now.` }
+}
+
+/** Who keeps the parts of the journey with this key: on the tree, the host, as the space's children; flat, `keeperOf`. */
+export function keeperAt(projectPath: string | null | undefined, key: string): Keeper {
+  const where = placeOf(projectPath, key)
+  return 'error' in where || !where.node ? keeperOf(projectPath, key) : keeperOfNode(where.node)
+}
+
+/**
+ * What a journey's steps hold for its parts, published. Flat: the epic's `parts.json` (`writeHoldings`), every part
+ * in one file. On the tree a part is a child space, and each child's holdings are kept in its own folder
+ * (`writeSpaceHoldings`): written where the child holds something or held something before, so a space that never
+ * held anything gets no folder of this module's.
+ */
+function publishHoldings(projectPath: string | null | undefined, key: string, holdings: Record<string, { documents: string[]; refs: string[] }>): void {
+  const where = placeOf(projectPath, key)
+  if ('error' in where) throw new Error(where.error)
+  if (!where.node) {
+    writeHoldings(projectPath, ID, key, holdings)
+    return
+  }
+  for (const child of where.node.children) {
+    const held = Object.hasOwn(holdings, child.id) ? holdings[child.id]! : { documents: [], refs: [] }
+    const had = moduleFile(where.root, ID, HOLDINGS_FILE, child.ids)
+    if (!held.refs.length && !(had !== null && existsSync(had))) continue
+    writeSpaceHoldings(where.root, ID, child.ids, held)
+  }
+}
+
 export function holdingsOf(journey: Pick<Journey, 'steps'>): Record<string, { documents: string[]; refs: string[] }> {
   const out: Record<string, { documents: string[]; refs: string[] }> = {}
   for (const step of journey.steps) {
@@ -1315,11 +1590,13 @@ export function createJourney(
   slug: string,
   given: { seed?: unknown; title?: string } = {},
 ): Begun {
-  if (!isSlug(slug)) return { ok: false, error: 'that is not a journey name' }
+  if (!isJourneyKey(slug)) return { ok: false, error: 'that is not a journey name' }
 
   const store = held(projectPath)
   if (store.nowhere) return { ok: false, error: NOWHERE }
   if (store.trouble) return { ok: false, error: `nothing was written. ${store.trouble}` }
+  const where = placeOf(projectPath, slug)
+  if ('error' in where) return { ok: false, error: `nothing was written. ${where.error}` }
   if (journeyIn(store, slug)) {
     return {
       ok: false,
@@ -1338,7 +1615,9 @@ export function createJourney(
     }
     seed = given.seed as Record<string, unknown>
     from = 'host-answer'
-  } else {
+  } else if (!where.node) {
+    /* The host's own file for an epic is read only in the flat layout, where an epic is all a journey can be of.
+       On the tree the page hands over what the host holds (`epic.get`), and otherwise the space's name is the title. */
     const host = hostEpic(projectPath, slug)
     if (host.found === 'unreadable') {
       return {
@@ -1357,7 +1636,7 @@ export function createJourney(
   }
 
   const said = typeof seed.title === 'string' && seed.title.trim() ? seed.title.trim() : ''
-  const title = said || (given.title ?? '').trim()
+  const title = said || (given.title ?? '').trim() || (where.node?.name ?? '')
   if (!title && from === 'nothing') {
     return {
       ok: false,
@@ -1388,7 +1667,7 @@ export function createJourney(
      here as one step to a part, and the host's own file — untouched — is the
      record as it was. */
   const simple =
-    keeperOf(projectPath, slug).by === 'host'
+    keeperAt(projectPath, slug).by === 'host'
       ? { record: parsed.data, findings: [] as Finding[] }
       : simplified(parsed.data)
   const written = writeJourney(projectPath, simple.record)

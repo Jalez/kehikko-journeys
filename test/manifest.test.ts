@@ -88,6 +88,7 @@ describe('the manifest a host reads', () => {
       'services:call',
       'agents:message',
       'steps:record',
+      'spaces:read',
       'activity:report',
       'steps:read',
     ])

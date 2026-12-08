@@ -398,6 +398,9 @@ export const MANIFEST: Manifest = manifestSchema.parse({
       /* Tools a step's own conversation calls about its step (`stepTools.ts`, protocol 2.124.0): each change is a
          row on the step's record, which the host keeps (`record.add`, with the caller's token). */
       'steps:record',
+      /* The tree of spaces (`spaces.tree`, protocol 2.89.0): on a project Kehikot keeps as a tree, which space keeps
+         which journey, and the server's doors ask it to find each space's in its own folder (`spaces.ts`). */
+      'spaces:read',
       /* "I'm done" from a step's conversation (`im_done`): the page reports each open ask to the person's Inbox
          (`activity.set`), with Close and Not yet on the step. */
       'activity:report',
