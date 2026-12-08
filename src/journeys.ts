@@ -2913,7 +2913,32 @@ let readingAll = 0
  * whole, in the index's order. Only while the host is still on "All epics" in the same project
  * when the answers come back.
  */
-async function readEverything(): Promise<void> {
+/** A read of every journey is out; and whether another was asked for while it was. */
+let everythingOut: Promise<void> | null = null
+let everythingOwed = false
+
+/**
+ * One read of every journey at a time (#548). A busy host sends a context several times a second, and
+ * before this each one that arrived while the first read was still out (`everything` still null)
+ * started another read of every journey: a project of eight journeys was read eighty times in a few
+ * seconds. Asked while one is out, it is owed, and read once more when that one lands, however many
+ * asked.
+ */
+function readEverything(): Promise<void> {
+  if (everythingOut) {
+    everythingOwed = true
+    return everythingOut
+  }
+  everythingOut = readEverythingNow().finally(() => {
+    everythingOut = null
+    if (!everythingOwed) return
+    everythingOwed = false
+    if (state.scope === 'project') void readEverything()
+  })
+  return everythingOut
+}
+
+async function readEverythingNow(): Promise<void> {
   const mine = ++readingAll
   const within = standingIn
   const current = () => mine === readingAll && standingIn === within && state.scope === 'project'
@@ -3118,7 +3143,7 @@ function context({ epic: named, projectPath: project, projectId: id, selection: 
     if (moved) set({ journey: null, live: null, withheld: null, readFailed: null })
     announce()
     /* "All epics": read every journey when arriving, and again when any of them changed. */
-    if (scope === 'project' && (rescoped || rewritten || state.everything === null)) void readEverything()
+    if (scope === 'project' && (rescoped || rewritten || (state.everything === null && !everythingOut))) void readEverything()
     return
   }
 
