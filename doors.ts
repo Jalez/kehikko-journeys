@@ -34,12 +34,12 @@ import { ASKED_CAME, type AskedToStart } from './src/asked.ts'
 import { changeIn, changeOutcome, replaceOutcomes } from './src/doneWhen.ts'
 
 import { JOURNEYS_KEEP, listedBy, type Keeper } from './keeper.ts'
-import { DRAFT_ID, LIMITS, PART_ID, PLACE_TOKEN, PLACE_TOKEN_ARG, manifestSchema, slugFrom, toolsForCaller, type Manifest } from 'kehikot-module-protocol'
-import { planStepIds, stepPart } from './src/part.ts'
+import { DRAFT_ID, LIMITS, PART_ID, PLACE_TOKEN, PLACE_TOKEN_ARG, manifestSchema, slugFrom, spaceArgument, toolsForCaller, type Manifest } from 'kehikot-module-protocol'
+import { NOT_A_SPACE_YET, startSpaceOfStep, stepPart } from './src/part.ts'
 import { ID, MANIFEST as DECLARED, VERSION } from './manifest.ts'
 import { serveFrom, skillAt, skillDeclarations } from './skills.ts'
 import { resolveProject } from './project.ts'
-import { KEY_MOST, isJourneyKey, learnTree } from './spaces.ts'
+import { KEY_MOST, doorTree, isJourneyKey, journeyKeyOf, learnTree, subtreeKeys } from './spaces.ts'
 import { SAY_MAX, listen, point, pointerKey, watched } from './pointing.ts'
 import { fileOf, findingsSaid, idFor, nameOf, notAStep, stepOfPart, withPart, withStep, withStepMoved, withoutStep } from './parts.ts'
 import {
@@ -1882,13 +1882,15 @@ function kindsEdited(args: Record<string, unknown>, edit: Record<string, unknown
 const TOOLS: Record<string, { description: string; schema: object; annotations: Annotations; run: ToolCall; ask?: AskingCall }> = {
   list_journeys: {
     description:
-      'Every journey this project holds, with how many steps each has and how many references it names. Start ' +
-      'here. Journeys are kept inside the project they are about, in .kehikot/journeys/journeys.json, so this needs the ' +
+      'The journeys of a space and of every space under it, nested like the tree of spaces (Root: every journey of the ' +
+      'project), with how many steps each has and how many references it names. Start ' +
+      'here. Each space keeps its own journey inside the project, in its folder in .kehikot/, so this needs the ' +
       'project’s absolute path and will not guess one. A journey may report that its steps are kept somewhere ' +
       'this app cannot read — that is not the same as having none, and the two are said differently on purpose.',
     schema: {
       type: 'object',
-      properties: { project: { type: 'string', description: 'Absolute path of the project folder' } },
+      /* `slug` is never given here: the door sets it to the key of the space whose subtree is listed. */
+      properties: { project: { type: 'string', description: 'Absolute path of the project folder' }, ...spaceArgument },
       required: ['project'],
     },
     annotations: { title: 'List journeys', readOnlyHint: true, openWorldHint: false },
@@ -1899,10 +1901,12 @@ const TOOLS: Record<string, { description: string; schema: object; annotations: 
       const nothing = nothingToReadIn(store)
       if (nothing) return nothing
 
-      const all = listJourneys(store)
-      if (!all.length) return `No journeys in ${named.project} yet.`
+      /* A space's journeys are its own and every space's under it, nested like the tree (`subtreeKeys`); Root's are all. */
+      const view = typeof args.slug === 'string' ? args.slug : ''
+      const all = subtreeKeys(named.project, listJourneys(store).map((one) => one.slug), view).map(({ key, depth }) => ({ j: store.journeys[key]!, depth }))
+      if (!all.length) return `No journeys in ${view ? `${view} or under it in ` : ''}${named.project} yet.`
       return all
-        .map((j) => {
+        .map(({ j, depth }) => {
           const plan = planOf(j)
           const steps =
             plan.kind === 'stored'
@@ -1910,7 +1914,7 @@ const TOOLS: Record<string, { description: string; schema: object; annotations: 
               : plan.kind === 'elsewhere'
                 ? `steps kept in ${plan.from.where}, which this app cannot read`
                 : 'no steps written yet'
-          return `${j.slug}\t${steps}\t${refsOf(j).length} refs\t${j.title}`
+          return `${'  '.repeat(depth)}${j.slug || '/'}\t${steps}\t${refsOf(j).length} refs\t${j.title}`
         })
         .join('\n')
     },
@@ -2760,12 +2764,14 @@ const TOOLS: Record<string, { description: string; schema: object; annotations: 
           + 'The person can press Start on the step instead.'
         )
       }
+      const space = startSpaceOfStep(slug, step)
+      if (!space) return `${NOT_A_SPACE_YET} Nothing was asked.`
       const built = briefOf(journey, at, readKinds(named.project).kinds)
       if (!built) return `There is nothing to say of step ${at + 1} of ${slug}. Nothing was asked.`
       const said = await askToStart(
         { project: named.project, slug, step: stepPart(step) ?? '', position: at + 1, title: step.title },
         token,
-        { title: built.title, brief: built.brief, step: { epic: slug, id: planStepIds(journey.steps)[at]! } },
+        { title: built.title, brief: built.brief, space },
       )
       return built.cut.length ? `${said} What it was told was cut to fit: ${andSaid(built.cut)} ${built.cut.length === 1 ? 'is' : 'are'} not whole there.` : said
     },
@@ -2827,6 +2833,37 @@ const TOOLS: Record<string, { description: string; schema: object; annotations: 
       return `Pointing at step ${at + 1} of ${slug}, “${title}”${stepPart(step) ? ` (${stepPart(step)})` : ''}. ${looking}`
     },
   },
+}
+
+/**
+ * Every tool about one journey takes the shared `space` argument (protocol 2.137.0's `spaceArgument`): the space
+ * whose journey it is, at any depth, `[]` for Root, and absent the calling conversation's own space. `slug`, the
+ * journey's key, is the older spelling: still read, no longer required. The door resolves either to the key once,
+ * before the tool runs (`spacedArguments` in `answer`), so every tool reads `slug` as it always has.
+ */
+for (const tool of Object.values(TOOLS)) {
+  const schema = tool.schema as { properties?: Record<string, unknown>; required?: string[] }
+  if (!schema.properties || !Object.hasOwn(schema.properties, 'slug')) continue
+  const { project, slug: _slug, ...rest } = schema.properties
+  schema.properties = {
+    ...(project ? { project } : {}),
+    ...spaceArgument,
+    slug: { type: 'string', description: 'The older spelling of `space`: the journey’s space as its path of ids ("auth", "auth/sign-in").' },
+    ...rest,
+  }
+  if (schema.required) schema.required = schema.required.filter((one) => one !== 'slug')
+}
+
+/** A tool call's arguments with `slug` set to the journey's key it names (`journeyKeyOf`), or why none. Tools that name no journey are left as they are. */
+async function spacedArguments(name: string, args: Record<string, unknown>, query: URLSearchParams): Promise<{ args: Record<string, unknown> } | { why: string }> {
+  const schema = Object.hasOwn(TOOLS, name) ? (TOOLS[name]!.schema as { properties?: Record<string, unknown> }) : null
+  if (!schema?.properties || !Object.hasOwn(schema.properties, 'space') || typeof args.project !== 'string') return { args }
+  const explicit = args.space !== undefined && args.space !== null
+  const slug = typeof args.slug === 'string' && args.slug.trim() ? args.slug.trim() : ''
+  const tree = explicit || !slug ? await doorTree(args.project) : null
+  const place = explicit || slug ? null : await DRAFT_HOST.place(query)
+  const at = journeyKeyOf(args, explicit || !slug ? tree : null, place)
+  return at.ok ? { args: { ...args, slug: at.key } } : { why: `${at.why} Nothing was done.` }
 }
 
 /**
@@ -2944,7 +2981,9 @@ function mcp(rpc: Rpc): Reply {
         'a ref another epic owns — as gates with `set_gate`, and the prose — title, lede, callout, what exists, is open and is ' +
         'missing, and the older reference headings — with `set_journey`. A journey is one document a person ' +
         'reads top to bottom, so after changing a step, read the prose again and correct whatever the change ' +
-        'made untrue; never edit the file by hand. They are kept inside the project they are about, in .kehikot/journeys/journeys.json, so every ' +
+        'made untrue; never edit the file by hand. A journey is the journey of a space, at any depth, Root included: a tool ' +
+        'about one takes `space` (its path of ids, `[]` for Root; absent, your conversation’s own space), and its steps ' +
+        'are that space’s sub-spaces. They are kept inside the project they are about, in each space’s folder in .kehikot/, so every ' +
         'tool here takes `project` — the absolute path of the project folder — and refuses without one rather ' +
         'than guessing which project you meant. This server reads no tracker and holds no credential, so nothing ' +
         "here can tell you whether an issue is open — that is read by a host and handed to this app's page. " +
@@ -3056,6 +3095,14 @@ export async function answer(
     }
   }
   if (refusal !== null) return refused(refusal)
+  if (path === '/mcp' && method === 'POST' && sent?.method === 'tools/call') {
+    const params = (sent.params ?? {}) as { name?: unknown; arguments?: Record<string, unknown> }
+    if (typeof params.name === 'string' && params.arguments) {
+      const spaced = await spacedArguments(params.name, params.arguments, asked)
+      if ('why' in spaced) return refused(spaced.why)
+      sent = { ...sent, params: { ...params, arguments: spaced.args } }
+    }
+  }
 
   /* What stage the work on each of these issues is at, from whichever module provides `work.status`
      (`work.ts`), with what it is called. Async, so here rather than in `answerAt`; a read, so ungated

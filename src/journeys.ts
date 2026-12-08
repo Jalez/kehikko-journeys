@@ -42,7 +42,7 @@ import { bounded, firstShown, samePick, togglePick } from './refs.ts'
 import { get, post, standIn, standingIn as projectStanding } from './store/api.ts'
 import type { ChangeView } from './life.ts'
 import { askItems } from './asks.ts'
-import { planStepIds } from './part.ts'
+import { NOT_A_SPACE_YET, planStepIds, startSpaceOfStep } from './part.ts'
 import { treeOf } from './tree.ts'
 import type { Pointing } from '../wire/pointing.ts'
 import { follower, streamFor } from './following.ts'
@@ -1604,10 +1604,13 @@ export function startStep(index: number): string | undefined {
   /* The host files what is started under the epic IT stands on. */
   if (state.scope === 'project' || state.epic !== being.slug) return no(`Open the epic ${being.slug} first: what is started is kept under the epic that is open.`)
   if (state.starting !== null) return no('Nothing more was asked: a step is being asked for already.')
+  /* The space it is for (protocol 2.138.0): the step's own, a child of its journey's space. The host starts the
+     conversation there, in that space's worktree, and records it, which is what gives it its own step's tools. */
+  const space = startSpaceOfStep(being.slug, step)
+  if (!space) return no(NOT_A_SPACE_YET)
   const built = briefOf(being, index, being.workKinds ?? [])
   if (!built) return no('There is nothing to say of that step, so nothing was asked.')
-  /* The step it is for (protocol 2.117.0): the host records it, which is what gives the conversation its own step's tools. */
-  const asking = host.request(CALL_SERVICE, { service: AGENT_TASKS, op: 'start', body: { title: built.title, brief: built.brief, step: { epic: being.slug, id: planStepIds(being.steps)[index]! } } })
+  const asking = host.request(CALL_SERVICE, { service: AGENT_TASKS, op: 'start', body: { title: built.title, brief: built.brief, space } })
   set({ starting: startKey(being, index), said: '', startSaid: null })
   void startAsked(asking, being, index, built.cut)
   return undefined

@@ -119,8 +119,8 @@ export function keepAsked(projectPath: string | null | undefined, slug: string, 
   }
 }
 
-/** What a start says: a title, a brief and (protocol 2.117.0) the step it is for, which the host records as the conversation's own. */
-export type StartBody = { title: string; brief: string; step?: { epic: string; id: string } }
+/** What a start says: a title, a brief and (protocol 2.138.0) the space it is for — the step's own — which the host records as the conversation's own and starts it in. */
+export type StartBody = { title: string; brief: string; space?: string[] }
 
 export interface StartAsk {
   /** Ask the host, for the conversation the token names, about the project the step is in. */
