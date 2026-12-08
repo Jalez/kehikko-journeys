@@ -4,6 +4,7 @@ import { mailbox, resetServerStanding } from 'kehikot-module-protocol/client'
 
 import { App, coverOf } from '../src/app.tsx'
 import { EVERYTHING_SAID } from '../src/view/everything.tsx'
+import { ID } from '../manifest.ts'
 import { PROJECT, settle, started, store, stubHost, type Wire } from './host.ts'
 
 /**
@@ -75,5 +76,28 @@ describe('the page on all epics', () => {
     await settle()
     await settle()
     expect(wire.getSnapshot().everything?.map((one) => one.slug)).toEqual(['probe'])
+  })
+
+  test('contexts and changes while every journey is being read read them once more, not once each (#548)', async () => {
+    const projectPath = `${PROJECT}-storm`
+    store.others = Array.from({ length: 7 }, (_, n) => ({ slug: `other-${n}`, title: `Other ${n}` }))
+    const host = stubHost()
+    const release = store.hold()
+    const before = store.reads()
+    host.greet([], { projectPath, epic: null, scope: 'project', content: [] })
+    await settle()
+    /* What a busy host sends in a few seconds: whose turn moved, the Inbox moved, and this app's journeys changed. */
+    for (let n = 0; n < 10; n += 1) {
+      const at = new Date(Date.UTC(2026, 11, 8, 12, 0, n)).toISOString()
+      host.context([], null as never, { projectPath, epic: null, scope: 'project', content: [{ source: n % 2 ? ID : 'step-status', epic: null, at }] })
+      await settle()
+    }
+    release()
+    await settle()
+    await settle()
+    await settle()
+    /* Before: a read of all eight journeys for every one of those contexts (88). Now: the first, and one more. */
+    expect(store.reads() - before).toBeLessThanOrEqual(16)
+    expect(wire.getSnapshot().everything?.length).toBeGreaterThan(0)
   })
 })
