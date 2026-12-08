@@ -192,16 +192,10 @@ export function App() {
             the file will not read: `unwritten` is set after the index was
             read again, and a file that would not parse has no honest answer
             to "is there a journey for this". */}
-        {state.framed && !state.journey && !state.trouble && !state.nowhere && state.unwritten === state.epic && state.epic && (
+        {state.framed && !state.journey && !state.trouble && !state.nowhere && state.unwritten === state.epic && state.epic !== null && (
           <Begin epic={state.epic} busy={state.beginning} />
         )}
-        {/* "All epics" in the host: every journey of the project, by epic, read-only. */}
-        {state.framed && state.scope === 'project' && !state.trouble && !state.nowhere && state.index.length > 0 && (
-          <Boundary size="part" name="the list of every journey" reset={state.everything}>
-            <Everything journeys={state.everything} />
-          </Boundary>
-        )}
-        {state.journey && state.scope !== 'project' && (
+        {state.journey && (
           <Journey
             journey={state.journey}
             live={state.live}
@@ -216,8 +210,14 @@ export function App() {
             footed={state.footed}
           />
         )}
+        {/* The spaces under the open one, each with its journey, nested like the tree; at Root every journey. */}
+        {state.framed && state.epic !== null && !state.section && !state.trouble && !state.nowhere && (
+          <Boundary size="part" name="the journeys under this space" reset={state.subtree}>
+            <Everything subtree={state.subtree} />
+          </Boundary>
+        )}
         {/* Settings › Kinds (#75): below everything, folded until asked for. */}
-        {!state.nowhere && !state.trouble && state.scope !== 'project' && <Settings kinds={state.kinds} journey={state.journey} />}
+        {!state.nowhere && !state.trouble && <Settings kinds={state.kinds} journey={state.journey} />}
         {/* The one line this app uses to answer the reader. Polite rather than
             assertive: it is an answer to something they just did, not an
             interruption of what they are reading. */}
@@ -277,24 +277,23 @@ function wordsOf(text: string): string {
  * begins one, every journey of the project, or no epic open) is. Pure, for the tests.
  */
 export function drawnOf(
-  state: Pick<ReturnType<typeof getSnapshot>, 'where' | 'journey' | 'epic' | 'unwritten' | 'trouble' | 'nowhere' | 'scope' | 'everything' | 'index'>,
+  state: Pick<ReturnType<typeof getSnapshot>, 'where' | 'journey' | 'epic' | 'unwritten' | 'trouble' | 'nowhere'>,
   cover: CoverState | null,
 ): boolean {
   if (state.where === 'listening') return false
   if (cover !== null) return true
   if (state.trouble || state.nowhere) return true
-  if (state.scope === 'project') return state.everything !== null
   return state.journey !== null || (state.epic !== null && state.unwritten === state.epic)
 }
 
 export function coverOf(
-  state: Pick<ReturnType<typeof getSnapshot>, 'where' | 'projectPath' | 'epic' | 'trouble'> & { scope?: 'epic' | 'project' },
+  state: Pick<ReturnType<typeof getSnapshot>, 'where' | 'projectPath' | 'epic' | 'trouble'>,
   server: ReturnType<typeof useServerStanding>,
 ): CoverState | null {
   if (server === 'stale') return 'stale'
-  const asked = coverFor({ where: state.where, projectPath: state.projectPath, epic: state.epic }, { project: true, epic: true })
-  /* "All epics" has no epic and is not "no epic": every journey is listed underneath. */
-  const notReady = asked === 'no-epic' && (state.trouble || state.scope === 'project') ? null : asked
+  /* Root's key is `''`, and Root is a space like any other: the cover asks only whether one is open. */
+  const asked = coverFor({ where: state.where, projectPath: state.projectPath, epic: state.epic === null ? null : state.epic || '/' }, { project: true, epic: true })
+  const notReady = asked === 'no-epic' && state.trouble ? null : asked
   return notReady ?? (server === 'down' ? 'down' : null)
 }
 

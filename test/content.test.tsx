@@ -93,7 +93,9 @@ describe('when the journey on screen is changed by somebody else', () => {
     const before = store.asked.length
     context([changed(T1)])
     await settle()
-    const since = store.asked.slice(before)
+    /* The spaces under it are read again beside it (`/api/subtree`), once; the journey itself once. */
+    const since = store.asked.slice(before).filter((line) => !line.includes('/api/subtree'))
+    expect(store.asked.slice(before).filter((line) => line.includes('/api/subtree')).length).toBeLessThanOrEqual(1)
     expect(since).toHaveLength(1)
     expect(since[0]).toStartWith('GET /api/journey?')
     expect(since[0]).toContain('slug=probe')
@@ -182,8 +184,8 @@ describe('when there is no journey on screen to read again', () => {
     const before = store.asked.length
     context([changed(T1, null)], 'elsewhere')
     await settle()
-    /* The index, and what the epic's paper would make of a journey begun here. Never the journey. */
-    const since = store.asked.slice(before).filter((line) => !line.startsWith('GET /api/chapters?'))
+    /* The index, and what the epic's paper would make of a journey begun here, and the spaces under it. Never the journey. */
+    const since = store.asked.slice(before).filter((line) => !line.startsWith('GET /api/chapters?') && !line.includes('/api/subtree'))
     expect(since).toHaveLength(1)
     expect(since[0]).toStartWith('GET /api/journeys?')
     expect(wire.getSnapshot().journey).toBeNull()

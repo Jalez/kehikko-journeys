@@ -21,9 +21,6 @@ const base = {
   unwritten: null,
   trouble: null,
   nowhere: false,
-  scope: 'epic' as const,
-  everything: null,
-  index: [],
 }
 const JOURNEY = { slug: 'probe', title: 'A journey', lede: '', callout: '', steps: [], plan: 'stored' as const, blockedBy: {} }
 
@@ -31,13 +28,14 @@ describe('when the page is drawn', () => {
   test('not while listening, nor while the open epic is still being read', () => {
     expect(drawnOf({ ...base, where: 'listening' }, 'waiting')).toBe(false)
     expect(drawnOf(base, null)).toBe(false)
-    expect(drawnOf({ ...base, scope: 'project' }, null)).toBe(false)
+    /* Root is a space like any other: drawn once its journey, or that it has none, is known. */
+    expect(drawnOf({ ...base, epic: '' }, null)).toBe(false)
   })
 
-  test('the journey, the press that begins one, every journey, trouble, or a sentence of the cover', () => {
+  test('the journey, the press that begins one (at Root too), trouble, or a sentence of the cover', () => {
     expect(drawnOf({ ...base, journey: JOURNEY }, null)).toBe(true)
     expect(drawnOf({ ...base, unwritten: 'probe' }, null)).toBe(true)
-    expect(drawnOf({ ...base, scope: 'project', everything: [] }, null)).toBe(true)
+    expect(drawnOf({ ...base, epic: '', unwritten: '' }, null)).toBe(true)
     expect(drawnOf({ ...base, trouble: 'will not read' }, null)).toBe(true)
     expect(drawnOf({ ...base, nowhere: true }, null)).toBe(true)
     expect(drawnOf({ ...base, epic: null }, 'no-epic')).toBe(true)

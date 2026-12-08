@@ -66,6 +66,17 @@ export interface StepsFrom {
   why: string
 }
 
+/**
+ * A space and every space under it, as `/api/subtree` hands it over: each space's ids and name, its own journey (null
+ * when it has none) and its children the same way, in the tree's order. Root's is the whole project.
+ */
+export interface SubtreeView {
+  ids: string[]
+  name: string
+  journey: JourneyView | null
+  children: SubtreeView[]
+}
+
 /** One journey, as `/api/journey` hands it over: the document plus `plan`. */
 export interface JourneyView {
   slug: string

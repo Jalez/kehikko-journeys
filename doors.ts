@@ -34,7 +34,7 @@ import { ASKED_CAME, type AskedToStart } from './src/asked.ts'
 import { changeIn, changeOutcome, replaceOutcomes } from './src/doneWhen.ts'
 
 import { JOURNEYS_KEEP, listedBy, type Keeper } from './keeper.ts'
-import { DRAFT_ID, LIMITS, PART_ID, PLACE_TOKEN, PLACE_TOKEN_ARG, manifestSchema, slugFrom, spaceArgument, toolsForCaller, type Manifest } from 'kehikot-module-protocol'
+import { DRAFT_ID, LIMITS, PART_ID, PLACE_TOKEN, PLACE_TOKEN_ARG, manifestSchema, nest, nodeOf, slugFrom, spaceArgument, spaceKeyOf, spaceOfKey, toolsForCaller, type Manifest, type Nested } from 'kehikot-module-protocol'
 import { NOT_A_SPACE_YET, startSpaceOfStep, stepPart } from './src/part.ts'
 import { ID, MANIFEST as DECLARED, VERSION } from './manifest.ts'
 import { serveFrom, skillAt, skillDeclarations } from './skills.ts'
@@ -3114,6 +3114,18 @@ export async function answer(
     return ok({ ok: true, ...(await workStages(project, refs)) })
   }
 
+  /* A space's subtree of journeys, nested like the tree (`subtreeOf`): async, for the tree is the host's. A read. */
+  if (path === '/api/subtree' && method === 'GET') {
+    const project = str(asked.get('project'), MAX_PROJECT)
+    const key = asked.get('space') ?? ''
+    if (!project) return bad('which project?')
+    if (!isJourneyKey(key)) return bad('that is not a space')
+    const store = held(project)
+    const nothing = nothingToReadIn(store)
+    if (nothing) return bad(nothing, 409)
+    return ok({ ok: true, subtree: await subtreeOf(project, store, key) })
+  }
+
   const reply = (await draftRoute(method, path, asked, sent, ticket)) ?? (await callerStepRoute(method, path, asked, sent)) ?? (await lifeRoute(method, path, sent, ticket)) ?? (await asking(method, path, asked, sent)) ?? answerAt(method, path, asked, sent, ticket)
   if (path === '/mcp' && method === 'POST' && sent?.method === 'tools/list') await withCallerTools(reply, asked)
   if (!reply || notes.length === 0) return reply
@@ -3125,6 +3137,34 @@ export async function answer(
     said.movedFrom = notes
   }
   return reply
+}
+
+/** A space and what it holds, as the page draws it: its journey (null: none), then its children the same way. */
+export interface SubtreeView {
+  ids: string[]
+  name: string
+  journey: ReturnType<typeof view> | null
+  children: SubtreeView[]
+}
+
+/**
+ * The journeys of a space and of every space under it, nested like the tree: the protocol's `nest` over the space's
+ * node of the host's tree (`doorTree`), each space's own journey or null. Root's is the whole project. In a flat
+ * project with no host to say the tree, the spaces are the epics this project holds journeys for, under Root.
+ * Null when that space is not in the tree.
+ */
+async function subtreeOf(project: string, store: Held, key: string): Promise<SubtreeView | null> {
+  const tree = (await doorTree(project)) ?? listJourneys(store).map((one) => ({ id: one.slug, name: one.title, children: [] }))
+  const node = nodeOf(tree, spaceOfKey(key))
+  if (!node) return null
+  const nested = nest(node, (at) => {
+    const slug = spaceKeyOf(at.ids)
+    const journey = journeyIn(store, slug)
+    return journey ? view(journey, keeperIn(store, slug), Object.hasOwn(store.unsettled, slug), project) : null
+  })
+  /* What the page needs of each node: its ids and name, beside what it holds (the node's own children are `children`). */
+  const lean = (one: Nested<ReturnType<typeof view>>): SubtreeView => ({ ids: one.node.ids, name: one.node.name, journey: one.own, children: one.children.map(lean) })
+  return lean(nested)
 }
 
 /**
