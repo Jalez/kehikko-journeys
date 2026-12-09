@@ -20,6 +20,8 @@ const here = dirname(fileURLToPath(import.meta.url))
 const out = join(here, 'out')
 const shots = join(here, 'shots')
 const origin = 'http://fixture.invalid/'
+/* Where the build puts the page: under the path of visual/index.html in the module (visual/vite.config.ts). */
+const page = `${origin}visual/index.html`
 
 /** A request for the made-up address, answered from the build; anything outside it is refused. */
 async function answer(route) {
@@ -63,20 +65,20 @@ try {
       for (const shot of CASES) {
         const context = await browser.newContext({ viewport: { width, height: 720 }, deviceScaleFactor: 2, colorScheme: theme })
         await context.route(`${origin}**`, answer)
-        const page = await context.newPage()
+        const tab = await context.newPage()
         const errors = []
-        page.on('pageerror', (error) => errors.push(String(error)))
-        await page.goto(`${origin}?${shot.query}&theme=${theme}`)
-        await page.waitForSelector('[data-step="1"]')
-        if (shot.press) await page.click(shot.press)
-        await page.waitForTimeout(200)
+        tab.on('pageerror', (error) => errors.push(String(error)))
+        await tab.goto(`${page}?${shot.query}&theme=${theme}`)
+        await tab.waitForSelector('[data-step="1"]')
+        if (shot.press) await tab.click(shot.press)
+        await tab.waitForTimeout(200)
         if (errors.length) wrong.push(`${shot.name} ${width} ${theme}: ${errors.join('; ')}`)
-        const seen = await overflow(page)
+        const seen = await overflow(tab)
         if (seen.scroll > seen.client || seen.said.length) {
           wrong.push(`${shot.name} at ${width}px ${theme}: scrollWidth ${seen.scroll} > clientWidth ${seen.client}\n  ${seen.said.join('\n  ')}`)
         }
         const file = join(shots, `journeys-${shot.name}-${width}-${theme}.png`)
-        await page.screenshot({ path: file, fullPage: true })
+        await tab.screenshot({ path: file, fullPage: true })
         console.log(file)
         await context.close()
       }
