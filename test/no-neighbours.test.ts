@@ -14,7 +14,8 @@ import { WORK } from '../work.ts'
  */
 
 const ROOT = join(import.meta.dir, '..')
-const SKIP = new Set(['node_modules', 'dist', 'test', 'notes', 'docs', 'seed', 'plugin', '.git', '.github'])
+/* `out` and `shots`: the visual fixture's build and its pictures (`visual/`), built like `dist` and as ignored. */
+const SKIP = new Set(['node_modules', 'dist', 'out', 'shots', 'test', 'notes', 'docs', 'seed', 'plugin', '.git', '.github'])
 const CODE = /\.(ts|tsx|js|json|html|css)$/
 /* `shipped-kinds.json`: the kinds of work a project starts with (#75). Its "Review" is a kind of work a person edits, not a module. */
 const LEFT_OUT = new Set(['bun.lock', 'package.json', 'CHANGELOG.md', 'shipped-kinds.json'])

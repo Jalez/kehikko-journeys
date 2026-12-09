@@ -71,6 +71,9 @@ import { Settings } from './view/kindsPanel.tsx'
  * reason to make the sentences longer. Below the cap nothing applies, so the
  * narrow case — which is the common one — is untouched by it.
  */
+/** The page's one column: the measure above, and the padding a narrow container gives back. */
+export const PAGE_COLUMN = 'mx-auto w-full max-w-[44rem] px-3 pt-3 pb-12 @min-[26rem]/container:px-4 @min-[26rem]/container:pt-4'
+
 export function App() {
   const state = useSyncExternalStore(subscribe, getSnapshot)
 
@@ -161,7 +164,7 @@ export function App() {
         ownChange: state.ownChange && state.ownChange.slug === state.journey?.slug ? state.ownChange.change : null,
       }}
     >
-      <div data-kehikot-page className="mx-auto w-full max-w-[44rem] px-3 pt-3 pb-12 @min-[26rem]/container:px-4 @min-[26rem]/container:pt-4">
+      <div data-kehikot-page className={PAGE_COLUMN}>
         {cover && (
           <Cover
             state={cover}
@@ -409,7 +412,8 @@ function Rubric({ children }: { children: React.ReactNode }) {
   )
 }
 
-function Journey({
+/** One journey's page: exported for the fixture `visual/shoot.mjs` photographs at a container's widths. */
+export function Journey({
   journey,
   live,
   editing,

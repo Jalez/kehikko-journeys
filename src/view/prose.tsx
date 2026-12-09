@@ -27,8 +27,13 @@ import { useReading } from './reading.tsx'
 export function Ref({ refName }: { refName: string }) {
   const { live, openAddress } = useReading()
   const seen = stateOf(live, refName)
+  /*
+   * `overflow-wrap: anywhere`, for the reason the page's essay gives (`index.css`): a reference spelled with its
+   * repository (`gh:acme/community_platform_web_application#1392`) is one unbroken token, and as a flex item in a
+   * card's title row its min-content floor widened the whole page past a 380px container (#93).
+   */
   const shared =
-    'font-mono text-[0.84em] text-seen underline decoration-seen/30 underline-offset-2 hover:decoration-seen'
+    'font-mono text-[0.84em] text-seen underline decoration-seen/30 underline-offset-2 [overflow-wrap:anywhere] hover:decoration-seen'
 
   if (seen?.url) {
     return (
