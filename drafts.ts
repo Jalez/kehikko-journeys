@@ -1,9 +1,10 @@
 import { randomBytes } from 'node:crypto'
 
 import { CALLER_DRAFT, DRAFT_ID, LIMITS, callerDraftOf, plainWords, type CallerDraft, type DoorPlace, type StepChange } from 'kehikot-module-protocol'
-import { hostPlace, placeTokenOf } from 'kehikot-module-protocol/serve'
+import { attach, hostPlace, placeTokenOf, publish } from 'kehikot-module-protocol/serve'
 
 import { ID } from './manifest.ts'
+import { DRAFT_EVENT } from './wire/draft.ts'
 
 /**
  * Preparing a step or an epic with an agent (protocol 2.126.0, Jalez/kehikko-journeys#74).
@@ -67,6 +68,21 @@ const MOST = { title: 200, body: 20_000, kind: 80, line: 400, list: 30, steps: 2
 const drafts = new Map<string, Draft>()
 const keyOf = (project: string, id: string) => `${project}\n${id}`
 
+/**
+ * The page hears that a draft changed instead of asking every two seconds (#548): one server-sent-event stream per open
+ * draft (`GET /api/draft/events`, the protocol's `attach`/`publish`, 2.32.0), told `draft` on each write here — a
+ * proposal, a Take back, a discard — and once as it connects, so a page reads what the agent proposed then and only then.
+ */
+const topicOf = (project: string, id: string) => `draft:${keyOf(project, id)}`
+const told = (project: string, id: string): void => void publish(topicOf(project, id), { changed: true }, DRAFT_EVENT)
+
+/** A page following one draft: told `draft` at once and on each change. Returns what to call when the stream closes. */
+export function listenDraft(project: string, id: string, emit: (event: unknown, name?: string) => void): () => void {
+  emit({ changed: true }, DRAFT_EVENT)
+  const on = attach(topicOf(project, id), emit)
+  return () => on?.close()
+}
+
 /** A draft as the page reads it; null for one this server holds nothing of (the agent has proposed nothing yet). */
 export function draftOf(project: string, id: string, now = Date.now()): Draft | null {
   sweep(now)
@@ -75,7 +91,9 @@ export function draftOf(project: string, id: string, now = Date.now()): Draft | 
 
 /** The person closed the draft: everything the agent proposed for it is gone. True when there was something. */
 export function discard(project: string, id: string): boolean {
-  return drafts.delete(keyOf(project, id))
+  const had = drafts.delete(keyOf(project, id))
+  if (had) told(project, id)
+  return had
 }
 
 /** Take back one change the agent made: its field goes back to what it was before, and the change is gone. */
@@ -90,6 +108,7 @@ export function takeBackDraft(project: string, id: string, change: string): { ok
   else if (one.before === null) delete draft.fields[one.field]
   else (draft.fields as Record<string, unknown>)[one.field] = one.before
   draft.touched = Date.now()
+  told(project, id)
   return { ok: true, draft }
 }
 
@@ -208,6 +227,7 @@ export async function proposeFields(query: URLSearchParams, args: Record<string,
   while (draft.changes.length > MOST_CHANGES) draft.changes.shift()
   draft.touched = now.getTime()
   drafts.set(key, draft)
+  told(mine.project, mine.draft.id)
   const said = `Proposed ${given.join(', ')} for the draft. The person sees each beside its field, edits it freely and can take it back; nothing exists until they press Start.${skipped.length ? ` These could not be read and were left out: ${skipped.join(', ')}.` : ''}`
   return { content: [{ type: 'text', text: said }], structuredContent: { draft: mine.draft.id, changes } }
 }

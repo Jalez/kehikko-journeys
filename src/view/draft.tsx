@@ -12,7 +12,7 @@ import {
   draftSnapshot,
   lastChange,
   prepare,
-  readProposed,
+  followProposed,
   shown,
   startFields,
   startSteps,
@@ -34,8 +34,6 @@ import {
  * Use it. The conversation itself is shown by Kehikot beneath this container. Close throws the draft away and says so.
  * Nothing here scrolls or moves focus: what arrives fills the fields where they are.
  */
-
-const READ_EVERY_MS = 2000
 
 const LABELS: Record<Field, string> = {
   title: 'Title',
@@ -70,14 +68,10 @@ export function useDraft() {
 
 export function DraftBox({ journeyTitle, kinds = [] }: { journeyTitle: string; kinds?: readonly KindOf[] }) {
   const { open } = useDraft()
-  /* While an agent prepares it, what it proposed is read again every two seconds; nothing on screen moves for it. */
+  /* While an agent prepares it, what it proposed is read when the server says it changed; nothing on screen moves for it. */
   const reading = open?.preparing === 'on'
-  useEffect(() => {
-    if (!reading) return
-    void readProposed()
-    const timer = setInterval(() => void readProposed(), READ_EVERY_MS)
-    return () => clearInterval(timer)
-  }, [reading, open?.id])
+  const id = open?.id
+  useEffect(() => (reading && id ? followProposed(id) : undefined), [reading, id])
   if (!open) return null
   const fields = open.kind === 'step' ? STEP_FIELDS : EPIC_FIELDS
   const what = open.kind === 'step' ? `A new step for “${journeyTitle}”.` : `The next steps of “${journeyTitle}”.`

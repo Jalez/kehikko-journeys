@@ -2,7 +2,12 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { AGENT_TASKS, CALLER_DRAFT, CALLER_DRAFT_SAYS, PLACE_PARAM, doorPlaceSchema, type DoorPlace } from 'kehikot-module-protocol'
 
 import { answer } from '../doors.ts'
-import { DRAFT_HOST, discard, draftOf, forgetDrafts, proposeFields, proposed, takeBackDraft } from '../drafts.ts'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+import { DRAFT_HOST, discard, draftOf, forgetDrafts, listenDraft, proposeFields, proposed, takeBackDraft } from '../drafts.ts'
+import { stream } from '../doors.ts'
+import { DRAFT_EVENT, DRAFT_EVENTS_PATH } from '../wire/draft.ts'
 import { ID } from '../manifest.ts'
 import { briefFor, shown, startFields, startSteps, type Open } from '../src/draft.ts'
 
@@ -115,5 +120,47 @@ describe('the draft on the page', () => {
     expect(brief).toContain('- title: Login')
     expect(brief).toContain('Nothing exists until then')
     void AGENT_TASKS
+  })
+})
+
+describe('the page hears that its draft changed, and reads it only then (#548)', () => {
+  test('told once as it connects, then once per proposal, Take back and discard; never for a call that did nothing', async () => {
+    const heard: (string | undefined)[] = []
+    const stop = listenDraft(PROJECT, 'd-mine', (_event, name) => heard.push(name))
+    expect(heard).toEqual([DRAFT_EVENT])
+    const said = await proposeFields(query(), { title: 'Wire the login' })
+    expect(heard).toHaveLength(2)
+    await proposeFields(query(), { draft: 'd-other', title: 'x' })
+    await proposeFields(query(), {})
+    expect(heard).toHaveLength(2)
+    expect(takeBackDraft(PROJECT, 'd-mine', said.structuredContent!.changes[0]!.takeBack!.op.slice('take_back_draft:'.length)).ok).toBe(true)
+    expect(heard).toHaveLength(3)
+    expect(discard(PROJECT, 'd-mine')).toBe(true)
+    expect(discard(PROJECT, 'd-mine')).toBe(false)
+    expect(heard).toEqual([DRAFT_EVENT, DRAFT_EVENT, DRAFT_EVENT, DRAFT_EVENT])
+    stop()
+    await proposeFields(query(), { title: 'Again' })
+    expect(heard).toHaveLength(4)
+  })
+  test('another draft’s change is not told to this one', async () => {
+    const heard: unknown[] = []
+    const stop = listenDraft(PROJECT, 'd-else', (event) => heard.push(event))
+    await proposeFields(query(), { title: 'Wire the login' })
+    expect(heard).toHaveLength(1)
+    stop()
+  })
+  test('the stream door names the draft as /api/draft does, and refuses one it cannot read', () => {
+    const emitted: unknown[] = []
+    const opened = stream('GET', DRAFT_EVENTS_PATH, new URLSearchParams({ project: PROJECT, id: 'd-mine' }), (event) => emitted.push(event))
+    expect(opened && 'close' in opened).toBe(true)
+    expect(emitted).toHaveLength(1)
+    if (opened && 'close' in opened) opened.close()
+    const refused = stream('GET', DRAFT_EVENTS_PATH, new URLSearchParams({ project: PROJECT, id: '../x' }), () => {})
+    expect(refused && 'reply' in refused).toBe(true)
+  })
+  test('the page follows the stream while an agent prepares, and reads on no clock', () => {
+    const view = readFileSync(join(import.meta.dir, '..', 'src', 'view', 'draft.tsx'), 'utf8')
+    expect(view).not.toContain('setInterval')
+    expect(view).toContain('followProposed(id)')
   })
 })

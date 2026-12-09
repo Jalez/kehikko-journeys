@@ -1,6 +1,9 @@
 import { AGENT_TASKS, serviceCalled } from 'kehikot-module-protocol'
 
-import { get, post } from './store/api.ts'
+import { subscribe } from 'kehikot-module-protocol/client'
+
+import { DRAFT_EVENT, DRAFT_EVENTS_PATH } from '../wire/draft.ts'
+import { get, post, standingIn } from './store/api.ts'
 
 /**
  * A draft on the page (protocol 2.126.0, Jalez/kehikko-journeys#74): a new step, or an existing epic's next steps, that
@@ -169,6 +172,16 @@ export async function readProposed(): Promise<void> {
   const got = await get<{ ok: boolean; draft: Proposed | null }>('/api/draft', { id: open.id }).catch(() => null)
   if (!got?.ok || state.open?.id !== open.id) return
   set({ open: { ...state.open, agent: got.draft } })
+}
+
+/**
+ * While an agent prepares the open draft, read what it proposed when the server says the draft changed (`draft` on
+ * `GET /api/draft/events`, told once as the stream connects), never on a clock (#548). Returns what stops following.
+ */
+export function followProposed(id: string): () => void {
+  const project = standingIn()
+  if (project === null) return () => {}
+  return subscribe(DRAFT_EVENTS_PATH, () => void readProposed(), { query: { project, id }, events: [DRAFT_EVENT] })
 }
 
 /** Take back one change the agent made: its field goes back to what it was before that change. */
