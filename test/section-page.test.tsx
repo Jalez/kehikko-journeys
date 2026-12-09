@@ -158,7 +158,7 @@ describe('Actions', () => {
     await press(button('Start'))
     const asked = host.asked('services.call')
     expect(asked).toHaveLength(1)
-    expect(asked[0]!.params).toMatchObject({ service: 'agent.tasks', op: 'start', body: { step: { epic: 'probe', id: 'one' } } })
+    expect(asked[0]!.params).toMatchObject({ service: 'agent.tasks', op: 'start', body: { space: ['probe', 'one'] } })
   })
 
   test('once the step has a conversation, Open its conversation asks the host to show it, naming no module', async () => {

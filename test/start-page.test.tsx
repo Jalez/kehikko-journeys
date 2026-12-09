@@ -86,7 +86,7 @@ describe('only a press asks', () => {
     fireEvent.click(startOf(2)!)
     /* No await in between: the host reads the press as the request arrives. */
     const built = briefFor(1)
-    expect(calls(host)).toEqual([{ service: 'agent.tasks', op: 'start', body: { title: built.title, brief: built.brief, step: { epic: 'probe', id: 'two' } } }])
+    expect(calls(host)).toEqual([{ service: 'agent.tasks', op: 'start', body: { title: built.title, brief: built.brief, space: ['probe', 'two'] } }])
     expect(readServiceCall(calls(host)[0], { kind: 'page', pressed: true }).ok).toBe(true)
     host.answer('services.call', { outcome: 'asked', why: '', answer: null })
   })
@@ -222,7 +222,7 @@ describe('twice', () => {
       expect(service.dialogs).toHaveLength(1)
       /* What the person reads there is exactly what was sent. */
       expect(service.dialogs[0]!.body).toEqual({ title, brief })
-      expect(calls(host)[0]).toMatchObject({ body: { step: { epic: 'probe', id: 'two' } } })
+      expect(calls(host)[0]).toMatchObject({ body: { space: ['probe', 'two'] } })
       expect(store.askedToStart).toEqual([])
     } finally {
       await service.close()

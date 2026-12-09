@@ -58,7 +58,7 @@ const call = async (args: Record<string, unknown>, token: string | null = TOKEN)
   return body.result.content[0]!.text
 }
 
-const asks: { project: string; token: string; body: { title: string; brief: string; step?: { epic: string; id: string } } }[] = []
+const asks: { project: string; token: string; body: { title: string; brief: string; space?: string[] } }[] = []
 /* Every project a caller names is one a host holds, in a host that is only here: no real one is asked. */
 const resolving = ASK.options
 beforeAll(() => {
@@ -85,7 +85,7 @@ describe('start_step', () => {
     const list = (answerAt('POST', '/mcp', new URLSearchParams(), { jsonrpc: '2.0', id: 1, method: 'tools/list' }, null)!.body as { result: { tools: { name: string; annotations: { readOnlyHint: boolean }; inputSchema: { properties: object } }[] } }).result.tools
     const tool = list.find((one) => one.name === 'start_step')!
     expect(tool.annotations.readOnlyHint).toBe(false)
-    expect(Object.keys(tool.inputSchema.properties).sort()).toEqual(['placeToken', 'position', 'project', 'slug', 'step'])
+    expect(Object.keys(tool.inputSchema.properties).sort()).toEqual(['placeToken', 'position', 'project', 'slug', 'space', 'step'])
     expect(MANIFEST.declares.uses).toContain('services:call')
   })
 
@@ -95,7 +95,7 @@ describe('start_step', () => {
     says(started)
     const said = await call({ project: root, slug: 'road', step: 'wire' })
     const { title, brief } = briefOf(road as never, 1)!
-    expect(asks).toEqual([{ project: expect.any(String) as never, token: TOKEN, body: { title, brief, step: { epic: 'road', id: 'wire' } } }])
+    expect(asks).toEqual([{ project: expect.any(String) as never, token: TOKEN, body: { title, brief, space: ['road', 'wire'] } }])
     expect(said).toContain('An agent took step 2 of road, “Wire it”')
     expect(said).toContain('does not say it started')
     /* The plan is not touched; that it was asked for is kept beside it. */
@@ -115,8 +115,8 @@ describe('start_step', () => {
     expect(await call({ slug: 'road', step: 'wire' })).toContain('which project?')
     expect(asks).toEqual([])
     expect(await call({ project: root, slug: 'road', step: 'draft', agent: 'x', folder: '/tmp', title: 'mine', brief: 'mine' })).toContain('An agent took')
-    expect(Object.keys(asks[0]!.body).sort()).toEqual(['brief', 'step', 'title'])
-    expect(asks[0]!.body.step).toEqual({ epic: 'road', id: 'draft' })
+    expect(Object.keys(asks[0]!.body).sort()).toEqual(['brief', 'space', 'title'])
+    expect(asks[0]!.body.space).toEqual(['road', 'draft'])
     expect(asks[0]!.body.brief).not.toContain('mine')
   })
 

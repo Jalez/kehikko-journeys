@@ -1,4 +1,4 @@
-import { LIMITS, SPACE_ID, spaceKeyOf, spaceOfKey, type SpaceHold, type SpaceLike, type SpaceNode } from 'kehikot-module-protocol'
+import { LIMITS, SPACE_ID, doorSpaceOf, flatten, inSubtree, rooted, spaceKeyOf, spaceOfKey, type SpaceHold, type SpaceLike, type SpaceNode } from 'kehikot-module-protocol'
 import { askHost, projectOnTree } from 'kehikot-module-protocol/serve'
 
 import { ID } from './manifest.ts'
@@ -76,3 +76,58 @@ export const idsOfKey = (key: string): string[] => [...spaceOfKey(key)]
 
 /** A space's journey key. */
 export const keyOf = (space: SpaceLike | null | undefined): string => spaceKeyOf(space)
+
+/**
+ * The tree a door call's `space` is found in (`doorSpaceOf`): what the host said for a project on the tree, else
+ * what it says now of the project's spaces — in a flat project its epics and their parts. Null when no host answers.
+ */
+export async function doorTree(project: string): Promise<readonly SpaceNode[] | null> {
+  const learned = await learnTree(project)
+  if (learned) return learned.tree
+  const root = projectOf(project)
+  if (!root) return null
+  try {
+    const asked = await askHost('spaces.tree', {}, { ...ASK.options, module: ID, project: root })
+    return asked.ok ? asked.data.tree : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The journey a door call is about, as its key: the shared `space` argument (any depth, `[]` or `"/"` for Root),
+ * else the older `slug` (a journey's key), else the calling conversation's own space, else Root: the protocol's
+ * one rule (`doorSpaceOf`). Without a tree from the host, a path given is taken as it is written.
+ */
+export function journeyKeyOf(
+  args: Record<string, unknown>,
+  tree: readonly SpaceNode[] | null,
+  place: Parameters<typeof doorSpaceOf>[2],
+): { ok: true; key: string } | { ok: false; why: string } {
+  const slug = typeof args.slug === 'string' ? args.slug.trim() : ''
+  const space = args.space !== undefined && args.space !== null ? args.space : slug ? idsOfKey(slug) : undefined
+  if (!tree) {
+    const written = Array.isArray(space) ? space.join('/') : typeof space === 'string' ? (space.trim() === '/' ? '' : space.trim()) : null
+    if (written !== null) return isJourneyKey(written) ? { ok: true, key: written } : { ok: false, why: 'space is a path of ids ("auth/sign-in"), or [] for Root.' }
+    /* Nothing named and no tree to find a place's space in: the same rule over an empty tree, the conversation's
+       own place as it says it, else Root. */
+    const own = doorSpaceOf({}, [], place)
+    return own.ok ? { ok: true, key: keyOf(own.ids) } : { ok: true, key: keyOf(place?.space?.map((one) => one.id) ?? []) }
+  }
+  const at = doorSpaceOf(space === undefined ? {} : { space }, tree, place)
+  return at.ok ? { ok: true, key: keyOf(at.ids) } : { ok: false, why: at.why }
+}
+
+/**
+ * Of the journeys' keys, those in `view`'s subtree (`inSubtree`: the space itself and everything under it; Root's
+ * is all), in the tree's order — THE walk, `flatten(rooted(tree))` — each with its depth under `view`. Without a
+ * tree from the host (a flat project), in the order given, which in that layout are the epics.
+ */
+export function subtreeKeys(project: string, keys: readonly string[], view: string): { key: string; depth: number }[] {
+  const at = treeOf(project)
+  const viewIds = idsOfKey(view)
+  const inView = keys.filter((key) => inSubtree(viewIds, idsOfKey(key)))
+  if (!at) return inView.map((key) => ({ key, depth: idsOfKey(key).length - viewIds.length }))
+  const order = flatten(rooted(at.tree)).map(({ node }) => keyOf(node.ids))
+  return order.filter((key) => inView.includes(key)).map((key) => ({ key, depth: idsOfKey(key).length - viewIds.length }))
+}

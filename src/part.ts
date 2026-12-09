@@ -1,4 +1,4 @@
-import { PART_ID } from 'kehikot-module-protocol'
+import { PART_ID, spaceOfKey } from 'kehikot-module-protocol'
 
 /**
  * The part a step says it is in, or null: anything that is not a part id is no
@@ -28,3 +28,16 @@ export function planStepIds(steps: readonly object[]): string[] {
     return id
   })
 }
+
+/**
+ * Where Start starts a step (protocol 2.138.0's `agent.tasks.start { space }`): a step is a child space, so a step in
+ * a part is started in that part's space, its journey's space and then the part, at every depth (`[]` is Root's
+ * journey). A step in no part is no space yet, so there is nowhere to start it: null, and the caller says so.
+ */
+export function startSpaceOfStep(key: string, step: unknown): string[] | null {
+  const part = stepPart(step)
+  return part === null ? null : [...spaceOfKey(key), part]
+}
+
+/** What Start says when the step is in no part: the same words at every depth. */
+export const NOT_A_SPACE_YET = 'This step is not a space yet, so there is nowhere to start it: give it a part of its own (a sub-space), then Start.'

@@ -54,13 +54,14 @@ const pointing = (slug = 'walk'): Record<string, unknown> | null => {
 }
 
 describe('focus_step', () => {
-  test('is listed, read-only, and needs a project and a journey', () => {
+  test('is listed, read-only, and needs a project; the journey is its `space` (the caller’s own when absent)', () => {
     const tools = (answer('POST', '/mcp', query(), { jsonrpc: '2.0', id: 1, method: 'tools/list' }, null)?.body as {
       result: { tools: { name: string; annotations: { readOnlyHint: boolean }; inputSchema: { required: string[] } }[] }
     }).result.tools
     const one = tools.find((tool) => tool.name === 'focus_step')!
     expect(one.annotations.readOnlyHint).toBe(true)
-    expect(one.inputSchema.required).toEqual(['project', 'slug'])
+    expect(one.inputSchema.required).toEqual(['project'])
+    expect(Object.keys((one.inputSchema as unknown as { properties: object }).properties)).toContain('space')
   })
 
   test('points the page at a step by its id, and says nobody may see it while no page has asked', () => {

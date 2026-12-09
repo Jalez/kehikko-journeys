@@ -1,0 +1,96 @@
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { answer } from '../doors.ts'
+import { ASK } from '../project.ts'
+import { knowTree } from '../spaces.ts'
+
+/**
+ * The doors on the tree of spaces: every tool about a journey takes the shared `space` argument, at any depth,
+ * Root included, the door asking the host for the tree itself. Root, depth 1 and depth 3, with one rule.
+ */
+
+const home = mkdtempSync(join(tmpdir(), 'kehikko-journeys-tree-doors-'))
+afterAll(() => rmSync(home, { recursive: true, force: true }))
+
+const node = (id: string, name: string, children: unknown[] = []) => ({ id, name, kehikko: null, children })
+const TREE = [node('auth', 'Auth', [node('login', 'Login', [node('forms', 'Forms', [node('reset', 'Reset')])])])]
+const SPACES = [['auth'], ['auth', 'login'], ['auth', 'login', 'forms'], ['auth', 'login', 'forms', 'reset']]
+
+/** A host that vouches for every project and answers `spaces.tree` with `TREE`. */
+const resolving = ASK.options
+beforeAll(() => {
+  ASK.options = {
+    env: { KEHIKOT_ORIGINS: 'http://127.0.0.1:1' },
+    fetch: (async (_url: string, init?: { body?: string }) => {
+      const asked = (init?.body ? JSON.parse(init.body) : {}) as { method?: string }
+      const body = asked.method === 'spaces.tree' ? { ok: true, data: { tree: TREE, holds: [] } } : { ok: true, project: true, id: 'proj-1234abcd' }
+      return new Response(JSON.stringify(body), { status: 200 })
+    }) as unknown as typeof fetch,
+  }
+})
+afterAll(() => {
+  ASK.options = resolving
+})
+
+function onTree(name: string): string {
+  const dir = join(home, name)
+  mkdirSync(join(dir, '.kehikot', 'modules', 'host'), { recursive: true })
+  writeFileSync(join(dir, '.kehikot', 'modules', 'host', 'space.json'), '{}')
+  for (const ids of SPACES) mkdirSync(join(dir, '.kehikot', ...ids.flatMap((id) => ['spaces', id])), { recursive: true })
+  return dir
+}
+
+const tool = async (name: string, args: Record<string, unknown>): Promise<string> => {
+  const reply = await answer('POST', '/mcp', new URLSearchParams(), { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, null)
+  return (reply!.body as { result: { content: { text: string }[] } }).result.content.map((one) => one.text).join('\n')
+}
+
+describe('a tool about a journey takes `space`', () => {
+  test('tools/list advertises space on every journey tool, and slug is no longer required', async () => {
+    const reply = await answer('POST', '/mcp', new URLSearchParams(), { jsonrpc: '2.0', id: 1, method: 'tools/list' }, null)
+    const tools = (reply!.body as { result: { tools: { name: string; inputSchema: { properties: Record<string, unknown>; required?: string[] } }[] } }).result.tools
+    for (const name of ['get_journey', 'create_journey', 'set_step', 'list_journeys', 'start_step']) {
+      const one = tools.find((t) => t.name === name)!
+      expect(Object.keys(one.inputSchema.properties)).toContain('space')
+      expect(one.inputSchema.required ?? []).not.toContain('slug')
+    }
+  })
+
+  test('Root, depth 1 and depth 3 are made, written and read by space, each in its own folder', async () => {
+    const dir = onTree('by-space')
+    knowTree(dir, null)
+    for (const space of [[], 'auth', ['auth', 'login', 'forms']]) {
+      expect(await tool('create_journey', { project: dir, space })).not.toContain('nothing was written')
+      expect(await tool('set_step', { project: dir, space, title: 'One step', body: 'Do it' })).toContain('Set step')
+    }
+    expect(existsSync(join(dir, '.kehikot', 'modules', 'journeys', 'journeys.json'))).toBe(true)
+    expect(existsSync(join(dir, '.kehikot', 'spaces', 'auth', 'modules', 'journeys', 'journeys.json'))).toBe(true)
+    const deep = join(dir, '.kehikot', 'spaces', 'auth', 'spaces', 'login', 'spaces', 'forms', 'modules', 'journeys', 'journeys.json')
+    expect(JSON.parse(readFileSync(deep, 'utf8')).journeys.forms.steps[0].title).toBe('One step')
+    expect(await tool('get_journey', { project: dir, space: 'auth/login/forms' })).toContain('One step')
+    /* `/` is Root; the older `slug` still names a journey by its key. */
+    expect(await tool('get_journey', { project: dir, space: '/' })).toContain('Root')
+    expect(await tool('get_journey', { project: dir, slug: 'auth' })).toContain('Auth')
+  })
+
+  test('list_journeys gives a space’s own journey and its subtree’s, nested; Root gives all', async () => {
+    const dir = onTree('listing')
+    knowTree(dir, null)
+    for (const space of [[], 'auth', 'auth/login/forms']) await tool('create_journey', { project: dir, space })
+    const all = (await tool('list_journeys', { project: dir, space: [] })).split('\n')
+    expect(all.map((line) => line.split('\t')[0])).toEqual(['/', '  auth', '      auth/login/forms'])
+    const under = (await tool('list_journeys', { project: dir, space: 'auth' })).split('\n')
+    expect(under.map((line) => line.split('\t')[0])).toEqual(['auth', '    auth/login/forms'])
+    expect((await tool('list_journeys', { project: dir, space: 'auth/login/forms/reset' }))).toContain('No journeys')
+  })
+
+  test('a space not in the tree is refused in words, and nothing is written', async () => {
+    const dir = onTree('refused')
+    knowTree(dir, null)
+    expect(await tool('create_journey', { project: dir, space: 'auth/nowhere' })).toContain('Nothing was done')
+    expect(existsSync(join(dir, '.kehikot', 'spaces', 'auth', 'spaces', 'nowhere'))).toBe(false)
+  })
+})

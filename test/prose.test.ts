@@ -112,10 +112,10 @@ describe('the tool, as a client is told about it', () => {
   ).result.tools
   const tool = (name: string) => tools.find((one) => one.name === name)!
 
-  test('it is listed, takes `project` and `slug`, and names every field `get_journey` returns that nothing else writes', () => {
+  test('it is listed, takes `project` and `space` (`slug` its older spelling), and names every field `get_journey` returns that nothing else writes', () => {
     const one = tool('set_journey')
-    expect(one.inputSchema.required).toEqual(['project', 'slug'])
-    expect(Object.keys(one.inputSchema.properties)).toEqual(['project', 'slug', 'title', 'lede', 'callout', 'missing', 'goal', 'measure', 'appetite', 'kind', 'keeps', 'rabbitHoles', 'noGos', 'exists', 'open', 'phases', 'headings'])
+    expect(one.inputSchema.required).toEqual(['project'])
+    expect(Object.keys(one.inputSchema.properties)).toEqual(['project', 'space', 'slug', 'title', 'lede', 'callout', 'missing', 'goal', 'measure', 'appetite', 'kind', 'keeps', 'rabbitHoles', 'noGos', 'exists', 'open', 'phases', 'headings'])
   })
 
   test('it writes, it can remove, and saying the same thing twice is the same thing', () => {
