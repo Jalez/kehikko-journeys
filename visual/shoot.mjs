@@ -32,8 +32,11 @@ async function answer(route) {
   return route.fulfill({ path: file })
 }
 
-/* The three widths a container is checked at, and a wide one: at full width the page looks as it did. */
-const WIDTHS = [380, 280, 200, 1100]
+/*
+ * The three widths a container is checked at, two just above where a step's title row stops wrapping (26rem,
+ * 416 px), and a wide one: at full width the page looks as it did.
+ */
+const WIDTHS = [380, 280, 200, 420, 460, 1100]
 const THEMES = ['light', 'dark']
 /* `press`: what the shot presses first, in order (Playwright selectors), as the person would. */
 const CASES = [
