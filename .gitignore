@@ -25,3 +25,7 @@ data
 # behind by a killed build, it would be what Vite answers at `/`, with no
 # ticket in it.
 /index.html
+
+# The fixture's build and its pictures (`.github/workflows/visual.yml`): made in CI, never committed.
+visual/out
+visual/shots

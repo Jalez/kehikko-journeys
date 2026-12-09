@@ -21,6 +21,7 @@
     "src",
     "wire",
     "test",
+    "visual/fixture.tsx",
     "doors.ts",
     "limits.ts",
     "manifest.ts",
