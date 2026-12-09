@@ -32,7 +32,7 @@ document.documentElement.classList.toggle('light', !dark)
  * The seed's `gh#1392`, spelled with its repository, as a project with more than one repository names every reference:
  * the long unbroken token a narrow container has to fit.
  */
-const REPO = 'gl:community-platform/web-app'
+const REPO = 'gh:acme/community_platform_web_application'
 const short = (ref: string) => ref.replace(/^gh/, REPO)
 
 const TITLES = [
@@ -58,7 +58,7 @@ const steps: Step[] = seed.steps.map((one, index) => ({
 const refs = steps.flatMap((step) => step.refs)
 let change = 2000
 const rows = refs.flatMap((ref, index) => {
-  const changes = index % 3 === 0 ? [`${REPO}!${(change += 1)}`, `${REPO}!${(change += 1)}`] : []
+  const changes = index % 3 === 0 ? [`!${(change += 1)}`, `!${(change += 1)}`] : []
   return [
     row(ref, {
       state: index % 4 === 3 ? 'closed' : 'open',
