@@ -25,7 +25,8 @@ import { askToStart, askedSteps, keepAsked } from './starts.ts'
 import { changesFor, changesOf, changeSaid, closeStep, dropStep, makeEpic, moveOut, putAway, reopenStep, setAside, stopped, takeBack, told, touches, type Lived } from './life.ts'
 import { answerAsk, asksOf } from './asks.ts'
 import { callCallerTool, isCallerTool, listedFor } from './stepTools.ts'
-import { DRAFT_HOST, PROPOSE_FIELDS, discard, draftOf, proposeFields, proposeFieldsTool, takeBackDraft } from './drafts.ts'
+import { DRAFT_EVENTS_PATH } from './wire/draft.ts'
+import { DRAFT_HOST, PROPOSE_FIELDS, discard, draftOf, listenDraft, proposeFields, proposeFieldsTool, takeBackDraft } from './drafts.ts'
 import { asideOf, isAlone, markOf } from './src/life.ts'
 import { briefOf } from './src/brief.ts'
 import { changeKinds, isKindsChange, kindsChanges, readKinds, takeBackKinds } from './kindsStore.ts'
@@ -3546,6 +3547,18 @@ export function answerAt(
 }
 
 /**
+ * A draft's stream (`GET /api/draft/events` with `project` and `id`, `drafts.ts`): `draft` at once and on each change of
+ * what the agent proposed, which the page reads then (`/api/draft`) and never on a clock. It says only that the draft
+ * changed, never what it holds, and names the draft as `/api/draft` does.
+ */
+function draftStream(query: URLSearchParams, emit: (event: unknown, name?: string) => void): { reply: Reply } | { close: () => void } {
+  const project = str(query.get('project'), MAX_PROJECT)
+  const id = str(query.get('id'), 64)
+  if (!project || !DRAFT_ID.test(id)) return { reply: bad('which draft?') }
+  return { close: listenDraft(project, id, emit) }
+}
+
+/**
  * The server-sent-event door (protocol `stream`, asked before `answer`): `GET /api/pointing/events`
  * with `project` and `slug`. It sends the pointer as it stands at once, then one `pointing` event per
  * change; the protocol's doors add the comment heartbeat. The project is put to the host first like
@@ -3559,6 +3572,7 @@ export function stream(
   query: URLSearchParams,
   emit: (event: unknown, name?: string) => void,
 ): { reply: Reply } | { close: () => void } | null {
+  if (method === 'GET' && path === DRAFT_EVENTS_PATH) return draftStream(query, emit)
   if (method !== 'GET' || path !== '/api/pointing/events') return null
   const slug = str(query.get('slug'), MAX_SLUG)
   if (!isJourneyKey(slug)) return { reply: bad('that is not a journey name') }
