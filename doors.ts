@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 
-import { callToken, establishBuild, mintTicket, placeTokenOf, refuseTicket, sameTicket, type Reply } from 'kehikot-module-protocol/serve'
+import { callToken, establishBuild, mintTicket, placeTokenOf, projectOnTree, refuseTicket, sameTicket, type Reply } from 'kehikot-module-protocol/serve'
 
 import { tooLong } from './limits.ts'
 import { cycleSaid, nextStep, nodeId, treeOf } from './src/tree.ts'
@@ -2861,9 +2861,13 @@ async function spacedArguments(name: string, args: Record<string, unknown>, quer
   if (!schema?.properties || !Object.hasOwn(schema.properties, 'space') || typeof args.project !== 'string') return { args }
   const explicit = args.space !== undefined && args.space !== null
   const slug = typeof args.slug === 'string' && args.slug.trim() ? args.slug.trim() : ''
-  const tree = explicit || !slug ? await doorTree(args.project) : null
+  /* A space named in a project kept the flat way is a journey's key as written: that layout's journeys are its epics,
+     filed by slug, so one id is an epic even where a space deeper down has the same id (`catalog`, not
+     `catalog/catalog`). The tree is asked only to find the conversation's own place. On the tree, `doorSpaceOf`. */
+  const named = explicit ? projectOnTree(args.project) : !slug
+  const tree = named ? await doorTree(args.project) : null
   const place = explicit || slug ? null : await DRAFT_HOST.place(query)
-  const at = journeyKeyOf(args, explicit || !slug ? tree : null, place)
+  const at = journeyKeyOf(args, tree, place)
   return at.ok ? { args: { ...args, slug: at.key } } : { why: `${at.why} Nothing was done.` }
 }
 

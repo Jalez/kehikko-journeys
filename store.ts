@@ -29,6 +29,7 @@ import { ID } from './manifest.ts'
 import { mirrored, simplified, type Fate, type Finding } from './parts.ts'
 import { backfill, backfillOnce, publishPlan } from './plans.ts'
 import { idsOfKey, isJourneyKey, keyOf, treeOf, type TreeAt } from './spaces.ts'
+import { splitByTree, type Piece } from './split.ts'
 import { gated } from './src/gates.ts'
 import { stepPart } from './src/part.ts'
 
@@ -322,7 +323,8 @@ export function makeDir(projectPath: string | null | undefined, key: string | nu
  * (`tree`: what the host said of it), or a sentence for why it cannot be read now.
  *
  * On the tree, the flat file moves in once, the first time it is read there (`moveIntoTree`): each epic's journey
- * into the space that holds the epic now, the project's own files into Root's folder, the flat folder kept. Until
+ * into the space that holds the epic now, split into the journeys of the spaces under it, the project's own files
+ * into Root's folder, the flat folder kept. Until
  * the host has said what the tree is, a project on it is neither read nor written: a journey cannot be found in a
  * space nobody named, and walking the folders instead would be a second walk of the tree.
  */
@@ -345,8 +347,10 @@ const projectFiles = (): string[] => ['kinds.json', 'local', `${BEFORE}.json`]
 
 /**
  * The flat folder moved into the tree, once, through the protocol's one move (staged, read back, switched by
- * `moved.json` last; the flat folder is kept for the person to remove). Each epic's journey goes, as it is on disk,
- * into the space that holds that epic now (`spaceOfHeld`), filed there under that space's own id; the project's
+ * `moved.json` last; the flat folder is kept for the person to remove). Each epic's journey goes into the space that
+ * holds that epic now (`spaceOfHeld`), filed there under that space's own id, split along the spaces under it
+ * (`splitByTree` in `split.ts`): each sub-space's steps, and the steps under them, into that sub-space's own journey
+ * at any depth, and one step per sub-space in each journey above; the project's
  * own files (`projectFiles`) go to Root. A journey whose epic is in no space any more is not moved: it stays in the
  * flat file, untouched, and nothing on the tree shows it. What the journeys publish (their plans and holdings) is
  * not moved: it is published again, per space, from the journeys (`backfill`). Null when moved (or there was
@@ -367,16 +371,25 @@ export function moveIntoTree(root: string, at: TreeAt): string | null {
     }
   }
   const from = `${FILE}.json`
-  const pieces: { from: string; text?: string; to: { space: string[]; path: string } }[] = []
-  const placed = new Set<string>()
+  /* Each epic's own journey is placed first, then what was split off into the spaces under it (`splitByTree`), so a
+     space that holds an epic of its own keeps that epic's journey; a space two splits reach takes the first. */
+  const epics: Piece[] = []
+  const split: Piece[] = []
   for (const [slug, record] of Object.entries(journeys)) {
     if (!isSlug(slug) || !record || typeof record !== 'object' || Array.isArray(record)) continue
     const held = spaceOfHeld(at.holds, slug)
-    const ids = held && nodeOf(at.tree, held) ? [...held] : nodeOf(at.tree, [slug]) ? [slug] : null
-    if (!ids || placed.has(keyOf(ids))) continue
-    placed.add(keyOf(ids))
-    const own = ids.at(-1)!
-    pieces.push({ from, text: `${JSON.stringify({ version, journeys: { [own]: { ...(record as object), slug: own } } }, null, 2)}\n`, to: { space: ids, path: from } })
+    const node = (held ? nodeOf(at.tree, held) : null) ?? nodeOf(at.tree, [slug])
+    if (!node) continue
+    const [own, ...under] = splitByTree(record as Record<string, unknown>, node)
+    epics.push(own!)
+    split.push(...under)
+  }
+  const pieces: { from: string; text?: string; to: { space: string[]; path: string } }[] = []
+  const placed = new Set<string>()
+  for (const { node, record } of [...epics, ...split]) {
+    if (placed.has(keyOf(node.ids))) continue
+    placed.add(keyOf(node.ids))
+    pieces.push({ from, text: `${JSON.stringify({ version, journeys: { [node.id]: { ...record, slug: node.id } } }, null, 2)}\n`, to: { space: [...node.ids], path: from } })
   }
   for (const name of projectFiles()) pieces.push({ from: name, to: { space: [], path: name } })
   const done = copyIntoTree(root, ID, pieces)
@@ -1288,6 +1301,22 @@ function publish(projectPath: string | null | undefined, key: string, journey: J
 export type Where = { root: string; entry: string; node: SubtreeNode | null } | { error: string }
 
 /**
+ * Why a space below an epic, or Root, has no journey in a project kept the flat way: what will happen, when, and how
+ * to make it happen now. The host moves a project to the tree of spaces by itself (at its start, and when the project
+ * is added) unless git tracks its `.kehikot`, which waits for the person's press in the Inbox; its door's
+ * `move_to_tree` does the move, or asks the person, and says why it has not happened. Then `moveIntoTree` splits.
+ */
+export function notMovedYet(key: string): string {
+  const epic = key.includes('/') ? `; its epic's journey is "${idsOfKey(key)[0]}"` : ''
+  return `this project still keeps one journey per epic, so there is no journey for "${key || 'Root'}" yet${epic}. `
+    + 'Kehikot moves a project to the tree of spaces by itself when it starts or the project is added, unless git tracks '
+    + 'its .kehikot: then the person presses “Move it” on the project’s Inbox line about the tree of spaces. The kehikko '
+    + 'door’s move_to_tree does the move (or asks the person) and says why it has not happened. Once the project is on '
+    + 'the tree, Journeys splits each epic’s journey into the journeys of the spaces under it, at every depth, the next '
+    + 'time it reads the project.'
+}
+
+/**
  * Where the journey with this key is kept, or why it cannot be. On the tree: the space the key names, which must be
  * in the tree the host said, at any depth, Root included. Flat: an epic's slug, the only journeys that layout has.
  */
@@ -1297,11 +1326,7 @@ export function placeOf(projectPath: string | null | undefined, key: string): Wh
   if (!isJourneyKey(key)) return { error: 'that is not a journey name' }
   const at = layoutOf(root)
   if ('trouble' in at) return { error: at.trouble }
-  if (!at.tree) {
-    return isSlug(key)
-      ? { root, entry: key, node: null }
-      : { error: `this project keeps one journey per epic until Kehikot moves it to the tree of spaces, so there is no journey for "${key || 'Root'}" here yet.` }
-  }
+  if (!at.tree) return isSlug(key) ? { root, entry: key, node: null } : { error: notMovedYet(key) }
   const node = nodeOf(at.tree.tree, idsOfKey(key))
   return node
     ? { root, entry: node.id, node }
