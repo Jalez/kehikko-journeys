@@ -39,6 +39,7 @@ import { planStepIds, stepPart } from './src/part.ts'
 import { ID, MANIFEST as DECLARED, VERSION } from './manifest.ts'
 import { serveFrom, skillAt, skillDeclarations } from './skills.ts'
 import { resolveProject } from './project.ts'
+import { KEY_MOST, isJourneyKey, learnTree } from './spaces.ts'
 import { SAY_MAX, listen, point, pointerKey, watched } from './pointing.ts'
 import { fileOf, findingsSaid, idFor, nameOf, notAStep, stepOfPart, withPart, withStep, withStepMoved, withoutStep } from './parts.ts'
 import {
@@ -126,7 +127,7 @@ import {
  * not around the programs on it. A string has a length before it has a meaning.
  * ------------------------------------------------------------------ */
 
-const MAX_SLUG = 80
+const MAX_SLUG = KEY_MOST
 const MAX_TITLE = 400
 const MAX_BODY = 20_000
 const MAX_REF = 200
@@ -467,7 +468,7 @@ function setStep(
   step: StepFields,
   given: Given = {},
 ): { ok: false; error: string } | { ok: true; journey: Journey; where: number; id: string; said: string; keeper: Keeper } {
-  if (!isSlug(slug)) return { ok: false, error: 'that is not a journey name' }
+  if (!isJourneyKey(slug)) return { ok: false, error: 'that is not a journey name' }
 
   const store = held(project)
   const nothing = nothingToReadIn(store)
@@ -738,7 +739,7 @@ function patchSteps(
   slug: string,
   patches: StepPatch[],
 ): { ok: false; error: string } | { ok: true; journey: Journey; done: { where: number; id: string; named: string[] }[]; said: string } {
-  if (!isSlug(slug)) return { ok: false, error: 'that is not a journey name' }
+  if (!isJourneyKey(slug)) return { ok: false, error: 'that is not a journey name' }
   const store = held(project)
   const nothing = nothingToReadIn(store)
   if (nothing) return { ok: false, error: nothing }
@@ -803,7 +804,7 @@ function removeStep(
   slug: string,
   where: { position?: number; id?: string },
 ): { ok: false; error: string; status?: number } | { ok: true; journey: Journey; said: string; keeper: Keeper } {
-  if (!isSlug(slug)) return { ok: false, error: 'that is not a journey name' }
+  if (!isJourneyKey(slug)) return { ok: false, error: 'that is not a journey name' }
   const store = held(project)
   const nothing = nothingToReadIn(store)
   if (nothing) return { ok: false, error: nothing, status: 409 }
@@ -866,7 +867,7 @@ function moveStep(
   where: { position?: number; id?: string },
   to: number | undefined,
 ): { ok: false; error: string; status?: number } | { ok: true; journey: Journey; said: string; keeper: Keeper } {
-  if (!isSlug(slug)) return { ok: false, error: 'that is not a journey name' }
+  if (!isJourneyKey(slug)) return { ok: false, error: 'that is not a journey name' }
   const store = held(project)
   const nothing = nothingToReadIn(store)
   if (nothing) return { ok: false, error: nothing, status: 409 }
@@ -914,7 +915,7 @@ function settle(
   project: string | null,
   slug: string,
 ): { ok: false; error: string; status?: number } | { ok: true; journey: Journey; said: string; keeper: Keeper } {
-  if (!isSlug(slug)) return { ok: false, error: 'that is not a journey name' }
+  if (!isJourneyKey(slug)) return { ok: false, error: 'that is not a journey name' }
   const store = held(project)
   const nothing = nothingToReadIn(store)
   if (nothing) return { ok: false, error: nothing, status: 409 }
@@ -990,7 +991,7 @@ type GateWritten = { ok: false; error: string; status?: number } | { ok: true; j
 
 /** The journey a gate is written into, or why there is none. */
 function journeyFor(project: string | null, slug: string): { ok: false; error: string; status?: number } | { ok: true; journey: Journey; store: Held } {
-  if (!isSlug(slug)) return { ok: false, error: 'that is not a journey name' }
+  if (!isJourneyKey(slug)) return { ok: false, error: 'that is not a journey name' }
   const store = held(project)
   const nothing = nothingToReadIn(store)
   if (nothing) return { ok: false, error: nothing, status: 409 }
@@ -1430,7 +1431,7 @@ function setProse(
 ):
   | { ok: false; error: string; status?: number }
   | { ok: true; journey: Journey; keeper: Keeper; changed: ProseField[]; same: ProseField[]; removed: string[]; said: string } {
-  if (!isSlug(slug)) return { ok: false, error: 'that is not a journey name' }
+  if (!isJourneyKey(slug)) return { ok: false, error: 'that is not a journey name' }
   const store = held(project)
   const nothing = nothingToReadIn(store)
   if (nothing) return { ok: false, error: nothing, status: 409 }
@@ -1944,7 +1945,7 @@ const TOOLS: Record<string, { description: string; schema: object; annotations: 
       const named = projectArg(args.project)
       if ('error' in named) return named.error
       const slug = str(args.slug, MAX_SLUG)
-      if (!isSlug(slug)) return 'that is not a journey name'
+      if (!isJourneyKey(slug)) return 'that is not a journey name'
       const store = held(named.project)
       const nothing = nothingToReadIn(store)
       if (nothing) return nothing
@@ -1994,7 +1995,7 @@ const TOOLS: Record<string, { description: string; schema: object; annotations: 
       if ('error' in named) return named.error
       const out = createJourney(named.project, str(args.slug, MAX_SLUG), { title: str(args.title, MAX_TITLE) })
       if (!out.ok) return out.error
-      return begun(out, dataFile(named.project).path)
+      return begun(out, dataFile(named.project, out.journey.slug).path)
     },
   },
 
@@ -2078,7 +2079,7 @@ const TOOLS: Record<string, { description: string; schema: object; annotations: 
         return `Nothing was written: ${quoted(out.same)} of ${slug} already ${out.same.length === 1 ? 'reads' : 'read'} so.`
       }
       return (
-        `Set ${quoted(out.changed)} of ${slug}, in ${dataFile(named.project).path} and nowhere else.`
+        `Set ${quoted(out.changed)} of ${slug}, in ${dataFile(named.project, slug).path} and nowhere else.`
         + (out.removed.length ? ` Removed from \`headings\`, with the references under ${out.removed.length === 1 ? 'it' : 'them'}: ${andSaid(out.removed.map((one) => `“${one}”`))}.` : '')
         + (out.same.length ? ` ${quoted(out.same)} already read so.` : '')
         + out.said
@@ -2173,7 +2174,7 @@ const TOOLS: Record<string, { description: string; schema: object; annotations: 
             : 'in no part: the host keeps this epic’s list of parts, so add one there and pass its id as `part`'
           : `id ${out.id}, called “${step ? nameOf(out.journey, step) : ''}”`
       return (
-        `Set step ${out.where} of ${out.journey.slug} (${part}), in ${dataFile(named.project).path} and nowhere else.`
+        `Set step ${out.where} of ${out.journey.slug} (${part}), in ${dataFile(named.project, out.journey.slug).path} and nowhere else.`
         /* Arguments that are not taken are SAID not to have been, because
            ignoring one in silence leaves an agent believing it did something. */
         + (out.keeper.by === 'journeys' && Object.hasOwn(args, 'part')
@@ -2215,7 +2216,7 @@ const TOOLS: Record<string, { description: string; schema: object; annotations: 
       const out = patchSteps(named.project, str(args.slug, MAX_SLUG), [asked.patch])
       if (!out.ok) return out.error
       const one = out.done[0]!
-      return `Patched step ${one.where} of ${out.journey.slug} (${one.id}): ${patchedSaid(one.named)}, in ${dataFile(named.project).path} and nowhere else.${out.said}`
+      return `Patched step ${one.where} of ${out.journey.slug} (${one.id}): ${patchedSaid(one.named)}, in ${dataFile(named.project, out.journey.slug).path} and nowhere else.${out.said}`
     },
   },
 
@@ -2256,7 +2257,7 @@ const TOOLS: Record<string, { description: string; schema: object; annotations: 
       const out = patchSteps(named.project, str(args.slug, MAX_SLUG), patches)
       if (!out.ok) return out.error
       const lines = out.done.map((one) => `  ${one.where}\t${one.id}\t${patchedSaid(one.named)}`)
-      return `Patched ${out.done.length} ${out.done.length === 1 ? 'step' : 'steps'} of ${out.journey.slug} in one write, in ${dataFile(named.project).path} and nowhere else:\n${lines.join('\n')}${out.said}`
+      return `Patched ${out.done.length} ${out.done.length === 1 ? 'step' : 'steps'} of ${out.journey.slug} in one write, in ${dataFile(named.project, out.journey.slug).path} and nowhere else:\n${lines.join('\n')}${out.said}`
     },
   },
 
@@ -2590,7 +2591,7 @@ const TOOLS: Record<string, { description: string; schema: object; annotations: 
       const named = projectArg(args.project)
       if ('error' in named) return named.error
       const slug = str(args.slug, MAX_SLUG)
-      if (!isSlug(slug)) return 'that is not a journey name'
+      if (!isJourneyKey(slug)) return 'that is not a journey name'
       const store = held(named.project)
       const nothing = nothingToReadIn(store)
       if (nothing) return nothing
@@ -2695,7 +2696,7 @@ const TOOLS: Record<string, { description: string; schema: object; annotations: 
       const named = projectArg(args.project)
       if ('error' in named) return named.error
       const slug = str(args.slug, MAX_SLUG)
-      if (!isSlug(slug)) return 'that is not a journey name'
+      if (!isJourneyKey(slug)) return 'that is not a journey name'
       const store = held(named.project)
       const nothing = nothingToReadIn(store)
       if (nothing) return nothing
@@ -2738,7 +2739,7 @@ const TOOLS: Record<string, { description: string; schema: object; annotations: 
       const named = projectArg(args.project)
       if ('error' in named) return named.error
       const slug = str(args.slug, MAX_SLUG)
-      if (!isSlug(slug)) return 'that is not a journey name'
+      if (!isJourneyKey(slug)) return 'that is not a journey name'
       const store = held(named.project)
       const nothing = nothingToReadIn(store)
       if (nothing) return nothing
@@ -2794,7 +2795,7 @@ const TOOLS: Record<string, { description: string; schema: object; annotations: 
       const named = projectArg(args.project)
       if ('error' in named) return named.error
       const slug = str(args.slug, MAX_SLUG)
-      if (!isSlug(slug)) return 'that is not a journey name'
+      if (!isJourneyKey(slug)) return 'that is not a journey name'
       const store = held(named.project)
       const nothing = nothingToReadIn(store)
       if (nothing) return nothing
@@ -3032,6 +3033,8 @@ export async function answer(
       return named
     }
     if (at.followed && !notes.includes(at.followed)) notes.push(at.followed)
+    /* On the tree of spaces, what the host says the tree is now, for the store to find each space's journey in. */
+    await learnTree(at.path)
     return at.path
   }
   const refused = (why: string): Reply =>
@@ -3276,7 +3279,7 @@ export function answerAt(
        distinguished "no such journey" from "not a journey name" would be a way
        to enumerate what is here, and the protocol package makes exactly this
        argument about `epic` at the host's own door. */
-    if (!isSlug(slug)) return bad('that is not a journey name')
+    if (!isJourneyKey(slug)) return bad('that is not a journey name')
     const store = held(str(query.get('project'), MAX_PROJECT))
     const nothing = nothingToReadIn(store)
     /* 409 rather than 404: there is no answer to "is this journey here" until
@@ -3353,7 +3356,7 @@ export function answerAt(
     /* A person's press on Start was put to them by the host, or nothing is known of what came of it. */
     if (path === '/api/step/asked') {
       const store = held(project)
-      const journey = isSlug(slug) ? journeyIn(store, slug) : null
+      const journey = isJourneyKey(slug) ? journeyIn(store, slug) : null
       if (!journey) return bad(nothingToReadIn(store) ?? `this project does not hold a journey called "${slug}"`, 404)
       const id = str(body.step, MAX_PART)
       if (stepOfPart(journey, id) < 0) return bad(notAStep(journey, id), 404)
@@ -3411,11 +3414,11 @@ export function answerAt(
       }
       const out = createJourney(project, slug, { seed, title: str(body.title, MAX_TITLE) })
       if (!out.ok) return bad(out.error)
-      return ok({ ok: true, journey: view(out.journey, out.keeper, false, project), from: out.from, said: begun(out, dataFile(project).path) })
+      return ok({ ok: true, journey: view(out.journey, out.keeper, false, project), from: out.from, said: begun(out, dataFile(project, out.journey.slug).path) })
     }
 
     if (path === '/api/dependency') {
-      if (!isSlug(slug)) return bad('that is not a journey name')
+      if (!isJourneyKey(slug)) return bad('that is not a journey name')
       const store = held(project)
       const nothing = nothingToReadIn(store)
       if (nothing) return bad(nothing, 409)
@@ -3471,7 +3474,7 @@ export function stream(
 ): { reply: Reply } | { close: () => void } | null {
   if (method !== 'GET' || path !== '/api/pointing/events') return null
   const slug = str(query.get('slug'), MAX_SLUG)
-  if (!isSlug(slug)) return { reply: bad('that is not a journey name') }
+  if (!isJourneyKey(slug)) return { reply: bad('that is not a journey name') }
   const named = str(query.get('project'), MAX_PROJECT)
   if (!named) return { reply: bad('which project?') }
   let closed = false

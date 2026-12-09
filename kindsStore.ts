@@ -1,11 +1,8 @@
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { moduleDir } from 'kehikot-module-protocol'
-
 import { changesOf, forgetChange, keepChange, newId, stable, type By, type KindsChanged } from './life.ts'
-import { ID } from './manifest.ts'
-import { NOWHERE, escapes, makeDir, projectOf } from './store.ts'
+import { NOWHERE, escapes, folderOf, makeDir, projectOf } from './store.ts'
 import type { ChangeView } from './src/life.ts'
 import { KINDS_DATA_VERSION, SHIPPED_KINDS, editKinds, kindsIn, type KindEdit, type WorkKind } from './src/workKinds.ts'
 
@@ -33,7 +30,7 @@ export interface KindsRead {
 
 function pathIn(project: string | null): { path: string; root: string } | null {
   const root = projectOf(project)
-  const dir = root === null ? null : moduleDir(root, ID)
+  const dir = root === null ? null : folderOf(root)
   return root === null || dir === null ? null : { path: join(dir, KINDS_FILE), root }
 }
 

@@ -1,12 +1,13 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { AGENT_TASKS, LIMITS, SERVICE_CALL_SAYS, callDeclined, callUnavailable, moduleDir, serviceCalled, type ServicesCallResult } from 'kehikot-module-protocol'
+import { AGENT_TASKS, LIMITS, SERVICE_CALL_SAYS, callDeclined, callUnavailable, serviceCalled, type ServicesCallResult } from 'kehikot-module-protocol'
 import { askHost } from 'kehikot-module-protocol/serve'
 
 import { ID } from './manifest.ts'
 import { askedIn, type AskedCame, type AskedToStart } from './src/asked.ts'
-import { escapes, isSlug, makeDir, projectOf } from './store.ts'
+import { escapes, folderOf, isSlug, makeDir, projectOf } from './store.ts'
+import { isJourneyKey } from './spaces.ts'
 
 /**
  * Starting a step, on the server: asking the host to have an agent started (`services.call`, protocol
@@ -76,8 +77,8 @@ function kept(path: string): Kept | null {
 /** When each step of an epic was last asked to be started, by step id. Never throws and never writes. */
 export function askedSteps(projectPath: string | null | undefined, slug: string): Record<string, AskedToStart> {
   const root = projectOf(projectPath)
-  if (root === null || !isSlug(slug)) return {}
-  const dir = moduleDir(root, ID)
+  if (root === null || !isJourneyKey(slug)) return {}
+  const dir = folderOf(root)
   if (dir === null) return {}
   const path = join(dir, LOCAL_FOLDER, STARTS_FILE)
   if (!existsSync(path) || escapes(root, path)) return {}
@@ -95,7 +96,7 @@ export function askedSteps(projectPath: string | null | undefined, slug: string)
 export function keepAsked(projectPath: string | null | undefined, slug: string, step: string, by: AskedToStart['by'], came: AskedCame, now: Date = new Date()): string | null {
   const no = (why: string) => `That it was asked for could not be kept here: ${why}`
   try {
-    if (!isSlug(slug) || !isSlug(step)) return no('the step has no id of its own, being in no part.')
+    if (!isJourneyKey(slug) || !isSlug(step)) return no('the step has no id of its own, being in no part.')
     const root = projectOf(projectPath)
     const made = makeDir(projectPath)
     if (made.trouble || made.dir === null || root === null) return no(made.trouble ?? 'no project is open.')

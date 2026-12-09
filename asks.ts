@@ -1,12 +1,9 @@
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { moduleDir } from 'kehikot-module-protocol'
-
 import { closeStep, placesOf, type Lived } from './life.ts'
-import { ID } from './manifest.ts'
 import { LOCAL_FOLDER, localDir } from './starts.ts'
-import { NOWHERE, escapes, held, journeyIn, makeDir, projectOf } from './store.ts'
+import { NOWHERE, escapes, folderOf, held, journeyIn, makeDir, projectOf } from './store.ts'
 import type { AskView } from './src/asks.ts'
 import { planStepIds } from './src/part.ts'
 
@@ -40,7 +37,7 @@ function askIn(value: unknown): AskView | null {
 export function asksOf(project: string | null | undefined): AskView[] {
   try {
     const root = projectOf(project)
-    const dir = root === null ? null : moduleDir(root, ID)
+    const dir = root === null ? null : folderOf(root)
     if (root === null || dir === null) return []
     const path = join(dir, LOCAL_FOLDER, ASKS_FILE)
     if (!existsSync(path) || escapes(root, path)) return []

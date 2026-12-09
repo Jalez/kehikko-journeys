@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { AGENT_TASKS, LIMITS, callDeclined, callUnavailable, closedSaid, messageSendResult, moduleDir, serviceCalled, slugFrom, type MessagePlace, type ServicesCallResult } from 'kehikot-module-protocol'
+import { AGENT_TASKS, LIMITS, callDeclined, callUnavailable, closedSaid, messageSendResult, serviceCalled, slugFrom, type MessagePlace, type ServicesCallResult } from 'kehikot-module-protocol'
 import { askHost } from 'kehikot-module-protocol/serve'
 
 import { listedBy, type Keeper } from './keeper.ts'
@@ -17,6 +17,7 @@ import {
   isSlug,
   journeyIn,
   journeySchema,
+  folderOf,
   makeDir,
   planOf,
   projectOf,
@@ -26,6 +27,7 @@ import {
   type Journey,
   type Step,
 } from './store.ts'
+import { idsOfKey, isJourneyKey } from './spaces.ts'
 import { BY_SAID, MOVED_FROM_MOST, asideOf, isAlone, lineIn, markOf, movedFromOf, type ChangeView } from './src/life.ts'
 import { planStepIds, stepPart } from './src/part.ts'
 import { changeOutcome, outcomesOf } from './src/doneWhen.ts'
@@ -71,7 +73,7 @@ export type Lived =
 const fail = (error: string, status?: number): Lived => ({ ok: false, error, ...(status ? { status } : {}) })
 
 function opened(project: string | null, slug: string): { ok: false; error: string; status?: number } | { ok: true; store: Held; journey: Journey } {
-  if (!isSlug(slug)) return { ok: false, error: 'that is not a journey name' }
+  if (!isJourneyKey(slug)) return { ok: false, error: 'that is not a journey name' }
   const store = held(project)
   if (store.nowhere) return { ok: false, error: NOWHERE, status: 409 }
   if (store.trouble) return { ok: false, error: store.trouble, status: 409 }
@@ -95,10 +97,13 @@ function stepAt(journey: Journey, where: Where): { at: number } | { error: strin
 /** The step's places: where it stands now, and where it stood before it was moved. Only a step in a part has one of its own. */
 export function placesOf(slug: string, step: unknown): MessagePlace[] {
   const out: MessagePlace[] = []
-  const add = (epic: string, part: string | null | undefined) => {
-    if (!part || !isSlug(epic) || !isSlug(part)) return
-    if (out.some((one) => one.epic === epic && one.parts?.[0] === part)) return
-    out.push({ epic, parts: [part], space: [epic, part] })
+  /* The step's space is its journey's space and then its part, at any depth. A message place names `space` with its
+     first id as `epic` (protocol 2.89.0); `parts` is said beside them only for a top-level journey, for an older host. */
+  const add = (key: string, part: string | null | undefined) => {
+    if (!part || !isJourneyKey(key) || !isSlug(part)) return
+    const space = [...idsOfKey(key), part]
+    if (out.some((one) => one.space?.join('/') === space.join('/'))) return
+    out.push({ epic: space[0]!, ...(isSlug(key) ? { parts: [part] } : {}), space })
   }
   add(slug, stepPart(step))
   for (const one of movedFromOf(step)) add(one.epic, one.part)
@@ -274,7 +279,7 @@ export function changesOf(project: string | null): Change[] {
   try {
     /* Found without making anything: a read writes nothing, not even the folder it would read from. */
     const root = projectOf(project)
-    const dir = root === null ? null : moduleDir(root, ID)
+    const dir = root === null ? null : folderOf(root)
     if (root === null || dir === null) return []
     const path = join(dir, LOCAL_FOLDER, CHANGES_FILE)
     if (!existsSync(path) || escapes(root, path)) return []
