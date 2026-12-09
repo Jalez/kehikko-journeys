@@ -22,12 +22,12 @@ import {
   type TrackerReading,
 } from 'kehikot-module-protocol'
 import { HostRefused, held as heldStore, hostStore, probeServer, type Draft, type HostStanding, type Where } from 'kehikot-module-protocol/client'
-import { CONTENT_STEP_STATUS, scopeOf, stepsStatusResult, type StepStatus } from 'kehikot-module-protocol'
+import { CONTENT_STEP_STATUS, scopeOf, spaceIdsOf, spaceKeyOf, stepsStatusResult, type StepStatus } from 'kehikot-module-protocol'
 import { HIDE_GROUP, countFacets, hiddenIn, offer, type Facet } from 'kehikot-module-protocol/facets'
 
 import { ID } from '../manifest.ts'
 import { GET_EPIC, GET_TRACKER, PARTS_REF, REFRESH_TRACKER, CALL_SERVICE, REPORT_CHANGE, SET_PARTS, STEPS_STATUS } from '../wire/methods.ts'
-import type { Brief, JourneyView, Live, Target } from './kinds.ts'
+import type { Brief, JourneyView, Live, SubtreeView, Target } from './kinds.ts'
 import { cardsUnder, facetsOfRef, heldOver, readingOf, refsOf, unreadLinks, type Around } from './live/lookup.ts'
 import { shownSteps, stepInFocus } from './focus.ts'
 import { BUSY_SAID, START_ITEM, failedSaid, footerItems, footerPressed, headerItems, type FooterState } from './footer.ts'
@@ -276,17 +276,12 @@ export interface State {
   /** The file the journeys came from, for somebody wondering where they went. */
   from: string | null
   /**
-   * Whether the host is on one epic (`epic`) or on "All epics" (`project`, protocol 2.9.0). With
-   * `project`, `epic` is null and that is NOT "no epic": the page lists every journey of the
-   * project, by epic, read-only (`everything`).
+   * The space the page stands in and every space under it, each with its own journey, nested like the tree
+   * (`/api/subtree`); null while it is being read. The space's own journey is `journey`, drawn and edited above;
+   * the ones under it are drawn below it, read-only: a journey is edited in its own space. Root's is the whole
+   * project. The same at every depth.
    */
-  scope: 'epic' | 'project'
-  /**
-   * Every journey of the project, whole, while the host is on "All epics"; null otherwise and
-   * while they are being read. Read-only: editing a step asks the host about ONE epic's parts
-   * (`parts.set`) and reads ONE journey's tracker states, so a step is edited with its epic open.
-   */
-  everything: JourneyView[] | null
+  subtree: SubtreeView | null
   /**
    * Whether the host draws this page's footer (`drawsFooter === true`, protocol 2.38.0). Then the
    * header and the footer are declared (`rows` below) and the page draws neither the line under it
@@ -350,8 +345,7 @@ let state: State = {
   nowhere: true,
   trouble: null,
   from: null,
-  scope: 'epic',
-  everything: null,
+  subtree: null,
   footed: false,
   starting: null,
   startSaid: null,
@@ -514,7 +508,7 @@ function allHeld(): Record<string, Draft> {
 /** The words held for one box of the journey that is open, or null. */
 export function held(target: string): Draft | null {
   const slug = state.journey?.slug
-  if (!slug) return null
+  if (slug === undefined) return null
   allHeld()
   return drafts.at(scopes().now).read(`${slug}|${target}`)
 }
@@ -522,7 +516,7 @@ export function held(target: string): Draft | null {
 /** Hold the words in one box of the journey that is open; `null` forgets them. */
 export function hold(target: string, draft: Draft | null): void {
   const slug = state.journey?.slug
-  if (!slug) return
+  if (slug === undefined) return
   allHeld()
   drafts.at(scopes().now).keep(`${slug}|${target}`, draft)
 }
@@ -530,7 +524,7 @@ export function hold(target: string, draft: Draft | null): void {
 /** Every held draft for the journey that is open, by target. */
 function heldHere(): [string, Draft][] {
   const slug = state.journey?.slug
-  if (!slug) return []
+  if (slug === undefined) return []
   return Object.entries(allHeld())
     .filter(([target]) => target.startsWith(`${slug}|`))
     .map(([target, one]) => [target.slice(slug.length + 1), one])
@@ -695,7 +689,7 @@ async function load(slug: string | null): Promise<void> {
   const mine = ++loading
   const within = standingIn
   const current = () => mine === loading && standingIn === within
-  if (!slug) {
+  if (slug === null) {
     set({ journey: null })
     return
   }
@@ -795,7 +789,7 @@ export const NOTHING_TO_DIVIDE = 'Every step of this journey is a part of the ep
 
 function openParts(epic: string | undefined): { found: boolean; why: string } {
   const slug = standingOn ?? state.journey?.slug ?? null
-  if (!slug) return { found: false, why: 'No epic is open in this app, so there is nothing here to divide into parts.' }
+  if (slug === null) return { found: false, why: 'No epic is open in this app, so there is nothing here to divide into parts.' }
   if (epic && epic !== slug) return { found: false, why: `This container is on ${slug}, not ${epic}.` }
   if (state.trouble) return { found: false, why: state.trouble }
   const on = state.journey?.slug === slug ? state.journey : null
@@ -1602,7 +1596,7 @@ export function startStep(index: number): string | undefined {
   if (!being || !step || being.plan !== 'stored') return no('That step is no longer here, so nothing was asked.')
   if (!canStart()) return no(startWhy() ?? 'Nothing is framing this page, so there is no agent to start here.')
   /* The host files what is started under the epic IT stands on. */
-  if (state.scope === 'project' || state.epic !== being.slug) return no(`Open the epic ${being.slug} first: what is started is kept under the epic that is open.`)
+  if (state.epic !== being.slug) return no(`Go into ${being.title || being.slug} first: what is started is kept under the space that is open.`)
   if (state.starting !== null) return no('Nothing more was asked: a step is being asked for already.')
   /* The space it is for (protocol 2.138.0): the step's own, a child of its journey's space. The host starts the
      conversation there, in that space's worktree, and records it, which is what gives it its own step's tools. */
@@ -1685,7 +1679,7 @@ async function startAsked(asking: Promise<unknown>, being: JourneyView, index: n
 export async function begin(): Promise<void> {
   const slug = state.unwritten
   const project = standingIn
-  if (!slug || !state.framed || standingOn !== slug || state.beginning) return
+  if (slug === null || !state.framed || standingOn !== slug || state.beginning) return
   const here = () => standingOn === slug && standingIn === project
   set({ beginning: true })
   try {
@@ -1921,7 +1915,7 @@ async function reload(): Promise<void> {
      a reference in another one; with nothing on screen, the canvas's epic,
      which may have just been given its first journey. */
   const slug = had?.slug ?? on
-  if (!slug) return
+  if (slug === null || slug === undefined) return
   /*
    * An answer nobody is waiting on is dropped, as everywhere in this file.
    *
@@ -2260,14 +2254,14 @@ let rowsSaid: string | null = null
 /** Every reference the steps in front carry, in journey order: what "pick every step" picks. */
 function namedInFront(): string[] {
   const journey = state.journey
-  if (!state.framed || !journey || journey.plan !== 'stored' || state.scope === 'project') return []
+  if (!state.framed || !journey || journey.plan !== 'stored') return []
   const shown = shownSteps(state.parts, journey.steps, state.editing)
   return [...new Set(shown.flatMap(({ step }) => cardsUnder(state.live, step.refs ?? []).map((card) => card.ref)))]
 }
 
 /** The footer's state, read off this page's. Exported for the tests. */
 export function footState(): FooterState {
-  const journey = state.scope === 'project' ? null : state.journey
+  const journey = state.journey
   const status: FooterState['status'] = state.said
     ? { said: state.said, level: 'normal' }
     : journey && state.busy
@@ -2324,7 +2318,7 @@ function rows(): void {
 /** The header's Start, or null where no step can be started: a host that cannot, or no steps in front. */
 function startRow(): { position: number | null; why: string | null; busy: boolean } | null {
   const journey = state.journey
-  if (!canStart() || !journey || journey.plan !== 'stored' || state.scope === 'project' || !journey.steps.length) return null
+  if (!canStart() || !journey || journey.plan !== 'stored' || !journey.steps.length) return null
   const picked = pickedStep()
   return { position: 'index' in picked ? picked.index + 1 : null, why: 'why' in picked ? picked.why : null, busy: state.starting !== null }
 }
@@ -2818,9 +2812,9 @@ const greeted = (): boolean => host.connection()?.greeted() ?? false
 export async function retry(): Promise<void> {
   if ((await probeServer()) !== 'up') return
   if (typeof standingIn === 'string') await standIn(standingIn)
-  if (state.scope === 'project') return readEverything()
   await readIndex()
-  if (!state.journey && standingOn) await open(standingOn)
+  if (!state.journey && standingOn !== null && standingOn !== undefined) await open(standingOn)
+  void readSubtree()
 }
 
 /**
@@ -2905,57 +2899,43 @@ let asked: string[] | null = null
  */
 let standingIn: string | null | undefined = undefined
 
-/** Which scope the last context named; `undefined` before any. See `State.scope`. */
-let scopedAs: 'epic' | 'project' | undefined = undefined
-
-/** The newest read of every journey, so an older one that finishes last is dropped. */
+/** The newest read of the subtree, so an older one that finishes last is dropped. */
 let readingAll = 0
 
-/**
- * Every journey of the project, for "All epics": the index read again, then each journey read
- * whole, in the index's order. Only while the host is still on "All epics" in the same project
- * when the answers come back.
- */
-/** A read of every journey is out; and whether another was asked for while it was. */
-let everythingOut: Promise<void> | null = null
-let everythingOwed = false
+/** A read of the subtree is out; and whether another was asked for while it was. */
+let subtreeOut: Promise<void> | null = null
+let subtreeOwed = false
 
 /**
- * One read of every journey at a time (#548). A busy host sends a context several times a second, and
- * before this each one that arrived while the first read was still out (`everything` still null)
- * started another read of every journey: a project of eight journeys was read eighty times in a few
- * seconds. Asked while one is out, it is owed, and read once more when that one lands, however many
- * asked.
+ * One read of the subtree at a time (#548). A busy host sends a context several times a second; asked while one is
+ * out, it is owed, and read once more when that one lands, however many asked.
  */
-function readEverything(): Promise<void> {
-  if (everythingOut) {
-    everythingOwed = true
-    return everythingOut
+function readSubtree(): Promise<void> {
+  if (subtreeOut) {
+    subtreeOwed = true
+    return subtreeOut
   }
-  everythingOut = readEverythingNow().finally(() => {
-    everythingOut = null
-    if (!everythingOwed) return
-    everythingOwed = false
-    if (state.scope === 'project') void readEverything()
+  subtreeOut = readSubtreeNow().finally(() => {
+    subtreeOut = null
+    if (!subtreeOwed) return
+    subtreeOwed = false
+    void readSubtree()
   })
-  return everythingOut
+  return subtreeOut
 }
 
-async function readEverythingNow(): Promise<void> {
+async function readSubtreeNow(): Promise<void> {
   const mine = ++readingAll
   const within = standingIn
-  const current = () => mine === readingAll && standingIn === within && state.scope === 'project'
-  await readIndex()
+  const on = standingOn
+  if (on === null || on === undefined || typeof within !== 'string') {
+    if (state.subtree !== null) set({ subtree: null })
+    return
+  }
+  const current = () => mine === readingAll && standingIn === within && standingOn === on
+  const out = await get<{ ok: boolean; subtree?: SubtreeView | null }>('/api/subtree', { space: on }).catch(() => null)
   if (!current()) return
-  const read = await Promise.all(
-    state.index.map((brief) =>
-      get<{ ok: boolean; journey?: JourneyView }>('/api/journey', { slug: brief.slug })
-        .then((out) => (out.ok && out.journey ? out.journey : null))
-        .catch(() => null),
-    ),
-  )
-  if (!current()) return
-  set({ everything: read.filter((one): one is JourneyView => one !== null) })
+  set({ subtree: out?.ok ? (out.subtree ?? null) : null })
 }
 
 /**
@@ -3018,9 +2998,20 @@ async function readEverythingNow(): Promise<void> {
  * journey, and the comparison that says "you are already showing this" is only
  * true within one store.
  */
+/**
+ * The space the canvas stands in, as the key of its journey (`spaceKeyOf`): the context's space at any depth; on
+ * "All spaces" Root (`''`), which holds the whole project; from a host before spaces, its epic. Null when nothing
+ * is open.
+ */
+function viewKeyOf(named: string | null, next: ModuleContext): string | null {
+  if (next.space) return spaceKeyOf(spaceIdsOf(next.space))
+  if (scopeOf(next) === 'project') return ''
+  return named !== null && /^[a-z0-9-]{1,80}$/.test(named) ? named : null
+}
+
 function context({ epic: named, projectPath: project, projectId: id, selection: chosen, chosen: filters, parts }: HostStanding, next: ModuleContext): void {
   /* A section of a step's page reads the epic its address names, not the one the canvas stands on (`src/section.ts`). */
-  const slug = state.section ? state.section.epic : named !== null && /^[a-z0-9-]{1,80}$/.test(named) ? named : null
+  const slug = state.section ? state.section.epic : viewKeyOf(named, next)
 
   /* `epic` goes into state beside `framed`, in the same patch, because the two
      are one fact about this context and a page rendered between them would be
@@ -3068,14 +3059,7 @@ function context({ epic: named, projectPath: project, projectId: id, selection: 
   const list = parts.map((part) => `${part.id}\u0000${part.heading}`).join('\u0001')
   const relisted = listedAs !== undefined && list !== listedAs
   listedAs = list
-  /* "All epics" (protocol 2.9.0): every journey, by epic. Absent from an older host: one epic. */
-  const scope = state.section ? 'epic' : scopeOf(next)
-  const rescoped = scopedAs !== scope
-  scopedAs = scope
   set({
-    scope,
-    /* Leaving "All epics" drops its list; arriving starts it empty until it is read. */
-    ...(rescoped ? { everything: null } : {}),
     framed: true,
     where: 'hosted',
     projectPath: project,
@@ -3112,7 +3096,7 @@ function context({ epic: named, projectPath: project, projectId: id, selection: 
        from the new one. A journey left on screen while its replacement is in
        flight is the previous project's material under the current project's
        name, which is a worse half-second than an empty container. */
-    set({ index: [], journey: null, live: null, withheld: null, readFailed: null, said: '', kinds: null })
+    set({ index: [], journey: null, live: null, withheld: null, readFailed: null, said: '', kinds: null, subtree: null })
     announce()
     void standIn(project)
       .then(async (issued) => {
@@ -3126,11 +3110,11 @@ function context({ epic: named, projectPath: project, projectId: id, selection: 
              because the alternative is an editor that saves into a refusal. */
           say(issued.error ?? 'this app could not take out a write ticket for this project')
         }
-        if (scope === 'project') await readEverything()
-        else if (slug) {
+        if (slug !== null) {
           await open(slug)
           if (repicked) showSelection()
         }
+        void readSubtree()
       })
       .catch(() => {
         if (standingIn === project) say('This app could not read its own store. That is this program, not the host.')
@@ -3138,15 +3122,13 @@ function context({ epic: named, projectPath: project, projectId: id, selection: 
     return
   }
 
-  if (!slug) {
+  if (slug === null) {
     /* Only when it changed. A repeated "nothing is open" is the host talking
        about something else — a theme, a selection in a canvas with no epic —
        and redrawing an empty container on each of those is work nobody sees except
        as a flicker. */
-    if (moved) set({ journey: null, live: null, withheld: null, readFailed: null })
+    if (moved) set({ journey: null, live: null, withheld: null, readFailed: null, subtree: null })
     announce()
-    /* "All epics": read every journey when arriving, and again when any of them changed. */
-    if (scope === 'project' && (rescoped || rewritten || (state.everything === null && !everythingOut))) void readEverything()
     return
   }
 
@@ -3154,7 +3136,9 @@ function context({ epic: named, projectPath: project, projectId: id, selection: 
     /* The journey goes with the epic, as it does with the project: until the
        new one arrives the previous one would be drawn under the new epic's name
        with its tracker states blank. */
-    set({ journey: null, live: null, withheld: null, readFailed: null })
+    set({ journey: null, live: null, withheld: null, readFailed: null, subtree: null })
+    /* The spaces under it, each with its journey, read beside it (`readSubtree`). */
+    void readSubtree()
     /* The selection is applied AFTER the journey is on screen, not beside the
        request for it. A walk into a document that has not been fetched finds
        nothing, and `goTo` would honestly report so; the reader would see the
@@ -3175,8 +3159,10 @@ function context({ epic: named, projectPath: project, projectId: id, selection: 
   /* Somebody changed the journey itself — an agent on this app's MCP door,
      another container, an edit to the file — and what is on screen is the
      journey from before. */
-  if (rewritten) readAgain()
-  else if (relisted) {
+  if (rewritten) {
+    readAgain()
+    void readSubtree()
+  } else if (relisted) {
     /* Not beside a write of this page's own: see `whileWriting`. */
     if (writing > 0) relistOwed = true
     else readAgain()
@@ -3391,7 +3377,7 @@ function followPointer(): void {
     want: () => {
       const project = projectStanding()
       const slug = state.journey?.slug
-      return project && slug && state.scope !== 'project' && !state.nowhere ? streamFor(project, slug) : null
+      return project && slug !== undefined && !state.nowhere ? streamFor(project, slug) : null
     },
     hidden: () => document.hidden,
     open: (address) => new EventSource(address),

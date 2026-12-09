@@ -87,6 +87,21 @@ describe('a tool about a journey takes `space`', () => {
     expect((await tool('list_journeys', { project: dir, space: 'auth/login/forms/reset' }))).toContain('No journeys')
   })
 
+  test('the page reads a space’s subtree nested like the tree: Root, depth 1 and depth 3 alike', async () => {
+    const dir = onTree('subtree')
+    knowTree(dir, null)
+    for (const space of [[], 'auth', 'auth/login/forms']) await tool('create_journey', { project: dir, space })
+    type Seen = { ids: string[]; journey: { title: string } | null; children: Seen[] }
+    const read = async (space: string): Promise<Seen> => {
+      const reply = await answer('GET', '/api/subtree', new URLSearchParams({ project: dir, space }), null, null)
+      return (reply!.body as { subtree: Seen }).subtree
+    }
+    const said = (one: Seen, depth = 0): string[] => [`${depth}:${one.ids.join('/') || '/'}:${one.journey?.title ?? '-'}`, ...one.children.flatMap((child) => said(child, depth + 1))]
+    expect(said(await read(''))).toEqual(['0:/:Root', '1:auth:Auth', '2:auth/login:-', '3:auth/login/forms:Forms', '4:auth/login/forms/reset:-'])
+    expect(said(await read('auth'))).toEqual(['0:auth:Auth', '1:auth/login:-', '2:auth/login/forms:Forms', '3:auth/login/forms/reset:-'])
+    expect(said(await read('auth/login/forms'))).toEqual(['0:auth/login/forms:Forms', '1:auth/login/forms/reset:-'])
+  })
+
   test('a space not in the tree is refused in words, and nothing is written', async () => {
     const dir = onTree('refused')
     knowTree(dir, null)

@@ -228,7 +228,17 @@ function stubStore() {
       store.begun.push(JSON.parse(String(init.body)) as Record<string, unknown>)
       store.listed = true
     }
-    const body = url.includes('/api/journeys')
+    /* The spaces under the one asked about, each with its journey (`/api/subtree`): this project's tree is Root with
+       one top-level space per journey it holds, the probe's and the others'. */
+    const space = url.includes('/api/subtree') ? (new URL(url, 'http://x').searchParams.get('space') ?? '') : null
+    const tops = [
+      ...(store.listed ? [{ ids: ['probe'], name: 'A journey', journey: viewed(), children: [] }] : []),
+      ...store.others.map((one) => ({ ids: [one.slug], name: one.title, journey: { ...one, plan: 'stored', blockedBy: {}, steps: [{ title: 'Its step', body: '', refs: [], notes: [] }] }, children: [] })),
+    ]
+    const subtree = space === null ? null : space === '' ? { ids: [], name: 'Root', journey: null, children: tops } : (tops.find((one) => one.ids.join('/') === space) ?? null)
+    const body = space !== null
+      ? { ok: true, subtree }
+      : url.includes('/api/journeys')
       ? {
           ok: true,
           journeys: [
