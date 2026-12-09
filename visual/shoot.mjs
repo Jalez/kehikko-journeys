@@ -1,6 +1,7 @@
 // Photographs the Journeys fixture (visual/fixture.tsx, built into visual/out/) at the widths a container is drawn
-// at, 380, 280 and 200 px, and at full width, light and dark: a journey with its steps and cards, the same with every
-// fold open and a step's "more" pressed, and a step's editor open (`CASES`). Writes PNGs to visual/shots/ and fails
+// at, 380, 280 and 200 px, and at full width, light and dark: a journey with its steps and cards, the journeys under
+// it and its settings; every fold open with a step's "more" and a closed card's "mark why" pressed; a step being
+// moved to another journey; and a step's editor open with Remove pressed (`CASES`). Writes PNGs to visual/shots/ and fails
 // when the page threw or anything on it is wider than the window (Jalez/kehikko-journeys#93): the document's
 // scrollWidth must not exceed its clientWidth, and every element that reaches past the right edge is named.
 //
@@ -34,11 +35,12 @@ async function answer(route) {
 /* The three widths a container is checked at, and a wide one: at full width the page looks as it did. */
 const WIDTHS = [380, 280, 200, 1100]
 const THEMES = ['light', 'dark']
-/* `press`: what the shot presses first (a selector), as the person would. */
+/* `press`: what the shot presses first, in order (Playwright selectors), as the person would. */
 const CASES = [
   { name: 'journey', query: '' },
-  { name: 'unfolded', query: 'unfold=1', press: '[data-more="1"]' },
-  { name: 'editing', query: 'editing=1' },
+  { name: 'unfolded', query: 'unfold=1', press: ['[data-more="1"]', 'text=mark why'] },
+  { name: 'moving', query: '', press: ['[data-more="1"]', 'text=Move…'] },
+  { name: 'editing', query: 'editing=1', press: ['[data-remove="ask"]'] },
 ]
 
 /** Whether anything is wider than the window, and what: the outermost elements whose right edge is past it. */
@@ -70,7 +72,7 @@ try {
         tab.on('pageerror', (error) => errors.push(String(error)))
         await tab.goto(`${page}?${shot.query}&theme=${theme}`)
         await tab.waitForSelector('[data-step="1"]')
-        if (shot.press) await tab.click(shot.press)
+        for (const selector of shot.press ?? []) await tab.locator(selector).first().click()
         await tab.waitForTimeout(200)
         if (errors.length) wrong.push(`${shot.name} ${width} ${theme}: ${errors.join('; ')}`)
         const seen = await overflow(tab)

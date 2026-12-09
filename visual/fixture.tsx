@@ -3,20 +3,24 @@ import { createRoot } from 'react-dom/client'
 import '../src/index.css'
 
 import { Journey, PAGE_COLUMN } from '../src/app.tsx'
-import type { JourneyView, Step } from '../src/kinds.ts'
+import type { JourneyView, Step, SubtreeView } from '../src/kinds.ts'
+import shipped from '../src/shipped-kinds.json'
+import { Everything } from '../src/view/everything.tsx'
+import { Settings } from '../src/view/kindsPanel.tsx'
 import { ReadingProvider } from '../src/view/reading.tsx'
 import seed from '../seed/sections-one-tree.json'
 import { closedBy, reading, row } from '../test/reading.ts'
 
 /*
- * The page `shoot.mjs` photographs: the real `Journey` (title, steps, their cards, gates) in the real reading
- * context, as wide as the window (which is how a container holds it), drawn from a journey this app ships with
- * (`seed/sections-one-tree.json`) and a tracker reading in the protocol's own shape — long titles, assignees, changes
- * folded under their issues, a note, a gate. No host, no server, no network. Query:
+ * The page `shoot.mjs` photographs: the real `Journey` (title, steps, their cards, gates), the journeys of the spaces
+ * under it and Settings › Kinds open, in the real reading context, as wide as the window (which is how a container
+ * holds it), drawn from a journey this app ships with (`seed/sections-one-tree.json`) and a tracker reading in the
+ * protocol's own shape — long titles, assignees, changes folded under their issues, a note, a gate, other journeys a
+ * step can move to. No host, no server, no network. Query:
  *   ?theme=dark   the `dark` class on <html>, as the protocol's `applyTheme` sets it from the host.
  *   ?unfold=1     every fold open: the changes under each issue drawn as cards.
  *   ?editing=1    the first step's editor open.
- * A step's "more" is the page's own state: the shot presses it.
+ * A step's "more", its Move…, Remove and a closed card's "mark why" are the page's own state: the shots press them.
  */
 
 const params = new URLSearchParams(location.search)
@@ -86,9 +90,27 @@ const journey: JourneyView = {
 const live = reading(rows)
 const unfolded = params.get('unfold') === '1' ? refs : []
 
+/* The project's other journeys, where a step can be moved: titles as long as people write them. */
+const others = [
+  { slug: 'permissions', title: 'Permissions say what they enforce, in the words of the person who set them' },
+  { slug: 'governor', title: 'Practices are the only governor of what an agent may do in a project' },
+]
+
+/* The spaces under this one, three deep, each with a journey: what a framed page draws below its own. */
+const under = (ids: string[], name: string, depth: number): SubtreeView => ({
+  ids,
+  name,
+  journey: { ...journey, slug: ids.join('-'), title: `${name}: ${seed.title}`, steps: steps.slice(0, 3) },
+  children: depth < 3 ? [under([...ids, `${ids.at(-1)}-detail-with-a-long-identifier`], `${name} in detail`, depth + 1)] : [],
+})
+const subtree: SubtreeView = { ids: [], name: 'Root', journey: null, children: [under(['community-tree-migration'], 'Community tree migration', 1)] }
+
+/* Settings › Kinds, open, with the four kinds this app ships. */
+const kinds = { kinds: shipped.kinds, kept: false, trouble: null, changes: [], own: null }
+
 function Fixture() {
   return (
-    <ReadingProvider value={{ live, journey, framed: true, unfolded, starting: { can: true, busy: null } }}>
+    <ReadingProvider value={{ live, journey, framed: true, unfolded, others, starting: { can: true, busy: null } }}>
       <div data-kehikot-page className={PAGE_COLUMN}>
         <Journey
           journey={journey}
@@ -103,6 +125,8 @@ function Fixture() {
           reading={false}
           footed={false}
         />
+        <Everything subtree={subtree} />
+        <Settings kinds={kinds} journey={journey} />
       </div>
     </ReadingProvider>
   )
