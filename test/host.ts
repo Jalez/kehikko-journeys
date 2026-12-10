@@ -88,9 +88,15 @@ export const store = {
   life: null as ((path: string, body: Record<string, unknown>) => Record<string, unknown>) | null,
   /** The project's other journeys, listed after this one by `/api/journeys`. */
   others: [] as { slug: string; title: string }[],
+  /** Top-level spaces with no journey, drawn after the others by `/api/subtree`. */
+  bare: [] as { slug: string; title: string }[],
+  /** What `/api/journeys` and `/api/subtree` say of the project's layout: false while it is still flat. */
+  onTree: true,
   reset: () => {
     store.life = null
     store.others = []
+    store.bare = []
+    store.onTree = true
     store.journey = JOURNEY
     store.listed = true
     store.parts = null
@@ -234,10 +240,11 @@ function stubStore() {
     const tops = [
       ...(store.listed ? [{ ids: ['probe'], name: 'A journey', journey: viewed(), children: [] }] : []),
       ...store.others.map((one) => ({ ids: [one.slug], name: one.title, journey: { ...one, plan: 'stored', blockedBy: {}, steps: [{ title: 'Its step', body: '', refs: [], notes: [] }] }, children: [] })),
+      ...store.bare.map((one) => ({ ids: [one.slug], name: one.title, journey: null, children: [] })),
     ]
     const subtree = space === null ? null : space === '' ? { ids: [], name: 'Root', journey: null, children: tops } : (tops.find((one) => one.ids.join('/') === space) ?? null)
     const body = space !== null
-      ? { ok: true, subtree }
+      ? { ok: true, subtree, onTree: store.onTree }
       : url.includes('/api/journeys')
       ? {
           ok: true,
@@ -245,6 +252,7 @@ function stubStore() {
             ...(store.listed ? [{ slug: 'probe', title: 'A journey', tab: null, plan: 'stored', steps: 2 }] : []),
             ...store.others.map((one) => ({ ...one, tab: null, plan: 'stored', steps: 1 })),
           ],
+          onTree: store.onTree,
         }
       : refusal !== null
         ? { ok: false, error: refusal }

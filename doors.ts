@@ -6,6 +6,7 @@ import { tooLong } from './limits.ts'
 import { cycleSaid, nextStep, nodeId, treeOf } from './src/tree.ts'
 import { phaseOfEach, phasesOf, type Phase } from './src/phases.ts'
 import { isTracked } from './src/refs.ts'
+import { STILL_FLAT_FOR_AGENTS } from './src/flat.ts'
 import { alsoSaid, sharedRefs, type Also } from './src/shared.ts'
 import {
   GATE_ID,
@@ -1587,6 +1588,11 @@ const andSaid = (words: string[]): string =>
  * somewhere to write TO, which is the ordinary state of a project nobody has
  * written a journey in yet.
  */
+/** Said after "no journey" in a project still in the old flat layout (`src/flat.ts`): why, and what moves it. Empty on the tree. */
+function flatSaid(project: string): string {
+  return projectOnTree(project) ? '' : `\n\n${STILL_FLAT_FOR_AGENTS}`
+}
+
 function nothingToReadIn(store: Held): string | null {
   if (store.nowhere) return NOWHERE
   if (store.trouble) return store.trouble
@@ -1905,7 +1911,7 @@ const TOOLS: Record<string, { description: string; schema: object; annotations: 
       /* A space's journeys are its own and every space's under it, nested like the tree (`subtreeKeys`); Root's are all. */
       const view = typeof args.slug === 'string' ? args.slug : ''
       const all = subtreeKeys(named.project, listJourneys(store).map((one) => one.slug), view).map(({ key, depth }) => ({ j: store.journeys[key]!, depth }))
-      if (!all.length) return `No journeys in ${view ? `${view} or under it in ` : ''}${named.project} yet.`
+      if (!all.length) return `No journeys in ${view ? `${view} or under it in ` : ''}${named.project} yet.${flatSaid(named.project)}`
       return all
         .map(({ j, depth }) => {
           const plan = planOf(j)
@@ -1957,9 +1963,11 @@ const TOOLS: Record<string, { description: string; schema: object; annotations: 
       const journey = journeyIn(store, slug)
       if (!journey) {
         const known = listJourneys(store).map((j) => j.slug)
-        return known.length
-          ? `no journey "${slug}" in ${named.project}. Known: ${known.join(', ')}`
-          : `no journey "${slug}" in ${named.project}, which holds no journeys at all yet.`
+        return (
+          (known.length
+            ? `no journey "${slug}" in ${named.project}. Known: ${known.join(', ')}`
+            : `no journey "${slug}" in ${named.project}, which holds no journeys at all yet.`) + flatSaid(named.project)
+        )
       }
       const plan = planOf(journey)
       const preamble =
@@ -3128,7 +3136,8 @@ export async function answer(
     const store = held(project)
     const nothing = nothingToReadIn(store)
     if (nothing) return bad(nothing, 409)
-    return ok({ ok: true, subtree: await subtreeOf(project, store, key) })
+    /* `onTree: false`: still in the old flat layout, so a space without a journey is said as that (`src/flat.ts`). */
+    return ok({ ok: true, subtree: await subtreeOf(project, store, key), onTree: projectOnTree(project) })
   }
 
   const reply = (await draftRoute(method, path, asked, sent, ticket)) ?? (await callerStepRoute(method, path, asked, sent)) ?? (await lifeRoute(method, path, sent, ticket)) ?? (await asking(method, path, asked, sent)) ?? answerAt(method, path, asked, sent, ticket)
@@ -3343,7 +3352,8 @@ export function answerAt(
   }
 
   if (path === '/api/journeys' && method === 'GET') {
-    const store = held(str(query.get('project'), MAX_PROJECT))
+    const project = str(query.get('project'), MAX_PROJECT)
+    const store = held(project)
     return ok({
       ok: true,
       journeys: listJourneys(store).map(brief),
@@ -3353,6 +3363,8 @@ export function answerAt(
       nowhere: store.nowhere,
       trouble: store.trouble,
       from: store.from,
+      /* The same for a project still in the old flat layout (`src/flat.ts`): not "none yet", not moved yet. */
+      onTree: projectOnTree(project),
     })
   }
 

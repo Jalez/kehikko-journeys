@@ -276,6 +276,11 @@ export interface State {
   /** The file the journeys came from, for somebody wondering where they went. */
   from: string | null
   /**
+   * False when the project is still in the old flat layout (`onTree` on `/api/journeys` and `/api/subtree`): a space
+   * with no journey is then said as not moved yet, not as none yet (`src/flat.ts`). True until a read says otherwise.
+   */
+  onTree: boolean
+  /**
    * The space the page stands in and every space under it, each with its own journey, nested like the tree
    * (`/api/subtree`); null while it is being read. The space's own journey is `journey`, drawn and edited above;
    * the ones under it are drawn below it, read-only: a journey is edited in its own space. Root's is the whole
@@ -345,6 +350,7 @@ let state: State = {
   nowhere: true,
   trouble: null,
   from: null,
+  onTree: true,
   subtree: null,
   footed: false,
   starting: null,
@@ -890,12 +896,14 @@ async function readIndex(): Promise<void> {
       nowhere?: boolean
       trouble?: string | null
       from?: string | null
+      onTree?: boolean
     }>('/api/journeys')
     set({
       index: out.journeys ?? [],
       nowhere: out.nowhere === true,
       trouble: out.trouble ?? null,
       from: out.from ?? null,
+      onTree: out.onTree !== false,
     })
   } catch {
     set({
@@ -2933,9 +2941,9 @@ async function readSubtreeNow(): Promise<void> {
     return
   }
   const current = () => mine === readingAll && standingIn === within && standingOn === on
-  const out = await get<{ ok: boolean; subtree?: SubtreeView | null }>('/api/subtree', { space: on }).catch(() => null)
+  const out = await get<{ ok: boolean; subtree?: SubtreeView | null; onTree?: boolean }>('/api/subtree', { space: on }).catch(() => null)
   if (!current()) return
-  set({ subtree: out?.ok ? (out.subtree ?? null) : null })
+  set({ subtree: out?.ok ? (out.subtree ?? null) : null, ...(out?.ok ? { onTree: out.onTree !== false } : {}) })
 }
 
 /**
@@ -3096,7 +3104,7 @@ function context({ epic: named, projectPath: project, projectId: id, selection: 
        from the new one. A journey left on screen while its replacement is in
        flight is the previous project's material under the current project's
        name, which is a worse half-second than an empty container. */
-    set({ index: [], journey: null, live: null, withheld: null, readFailed: null, said: '', kinds: null, subtree: null })
+    set({ index: [], journey: null, live: null, withheld: null, readFailed: null, said: '', kinds: null, subtree: null, onTree: true })
     announce()
     void standIn(project)
       .then(async (issued) => {

@@ -11,6 +11,7 @@
  * none yet" are still this module's own, because they say opposite things
  * about what to do next and neither is a readiness state.
  */
+import { STILL_FLAT_SAID } from '../flat.ts'
 
 /**
  * What the shared cover says under its own sentence when nothing said which project this canvas is
@@ -73,16 +74,25 @@ export function Trouble({ trouble }: { trouble: string }) {
  *
  * So: no journeys means no journeys. It is a true thing to say about the
  * project the reader is actually looking at, which the full screen never was.
+ *
+ * Unless the project is still in the old flat layout (`onTree: false`, `src/flat.ts`): then that is said instead, for
+ * its spaces below the top level have no journey of their own until it moves, and "none yet" would not be the reason.
  */
-export function NoJourneys({ from }: { from: string | null }) {
+export function NoJourneys({ from, onTree = true }: { from: string | null; onTree?: boolean }) {
   return (
     <section className="flex min-w-0 flex-col gap-1.5">
       <h2 className="text-[0.9rem] font-semibold">No journeys have been written for this project</h2>
-      <p className="text-[0.82rem] leading-6 text-muted-foreground">
-        Nothing is hidden and nothing is elsewhere — this project genuinely has none yet. A journey is a hand-written
-        account of what has to become true for a user; nothing here ships one, because a shipped journey is this
-        program having an opinion about somebody else’s work.
-      </p>
+      {onTree ? (
+        <p className="text-[0.82rem] leading-6 text-muted-foreground">
+          Nothing is hidden and nothing is elsewhere — this project genuinely has none yet. A journey is a hand-written
+          account of what has to become true for a user; nothing here ships one, because a shipped journey is this
+          program having an opinion about somebody else’s work.
+        </p>
+      ) : (
+        <p data-still-flat className="text-[0.82rem] leading-6 text-muted-foreground">
+          {STILL_FLAT_SAID}
+        </p>
+      )}
       {from && (
         <p className="text-[0.75rem] leading-5 text-muted-foreground">
           They would be kept in <span className="font-mono text-[0.9em] [overflow-wrap:anywhere]">{from}</span>.

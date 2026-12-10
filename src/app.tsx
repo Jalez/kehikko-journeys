@@ -216,7 +216,7 @@ export function App() {
         {/* The spaces under the open one, each with its journey, nested like the tree; at Root every journey. */}
         {state.framed && state.epic !== null && !state.section && !state.trouble && !state.nowhere && (
           <Boundary size="part" name="the journeys under this space" reset={state.subtree}>
-            <Everything subtree={state.subtree} />
+            <Everything subtree={state.subtree} onTree={state.onTree} />
           </Boundary>
         )}
         {/* Settings › Kinds (#75): below everything, folded until asked for. */}
@@ -347,7 +347,7 @@ function Nothing({ state }: { state: ReturnType<typeof getSnapshot> }) {
   if (state.trouble) return <Trouble trouble={state.trouble} />
   /* No project at all is the shared cover's to say; see `App`. */
   if (state.nowhere) return null
-  if (!state.index.length) return <NoJourneys from={state.from} />
+  if (!state.index.length) return <NoJourneys from={state.from} onTree={state.onTree} />
   return null
 }
 
