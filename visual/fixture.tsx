@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 
 import '../src/index.css'
+import { repaint, thisPage } from '../src/repaint.ts'
 
 import { Journey, PAGE_COLUMN } from '../src/app.tsx'
 import type { JourneyView, Step, SubtreeView } from '../src/kinds.ts'
@@ -118,29 +119,35 @@ const kinds = { kinds: shipped.kinds, kept: false, trouble: null, changes: [], o
  * switch to a shorter or longer journey) and `{ fixture: 'scroll', top }` to scroll it as a kept view is given back,
  * and is answered `{ fixture: 'at', ... }` with where the page stands. Nothing posts these to the photographed page.
  */
-function useSteps(): Step[] {
+function useSteps(): { shown: Step[]; covered: boolean } {
   const [n, setN] = useState(steps.length)
+  const [covered, setCovered] = useState(false)
   useEffect(() => {
     const heard = (event: MessageEvent) => {
-      const said = event.data as { fixture?: string; n?: number; top?: number } | null
+      const said = event.data as { fixture?: string; n?: number; top?: number; on?: boolean } | null
       const box = document.scrollingElement!
       if (said?.fixture === 'steps' && typeof said.n === 'number') setN(said.n)
       else if (said?.fixture === 'scroll' && typeof said.top === 'number') box.scrollTop = said.top
+      else if (said?.fixture === 'cover') setCovered(said.on === true)
+      else if (said?.fixture === 'repaint') repaint(thisPage())
       else if (said?.fixture !== 'where') return
       setTimeout(() => window.parent.postMessage({ fixture: 'at', top: box.scrollTop, height: box.scrollHeight, client: box.clientHeight }, '*'), 50)
     }
     window.addEventListener('message', heard)
     return () => window.removeEventListener('message', heard)
   }, [])
-  return useMemo(() => Array.from({ length: n }, (_, i) => steps[i % steps.length]!), [n])
+  const shown = useMemo(() => Array.from({ length: n }, (_, i) => steps[i % steps.length]!), [n])
+  return { shown, covered }
 }
 
 function Fixture() {
-  const shown = useSteps()
+  const { shown, covered } = useSteps()
   const now = useMemo(() => ({ ...journey, steps: shown }), [shown])
   return (
     <ReadingProvider value={{ live, journey: now, framed: true, unfolded, others, starting: { can: true, busy: null } }}>
       <div data-kehikot-page className={PAGE_COLUMN}>
+        {covered && <p>Loading the journey…</p>}
+        <div hidden={covered}>
         <Journey
           journey={now}
           live={live}
@@ -157,6 +164,7 @@ function Fixture() {
         {/* A short journey is short: the spaces under it and Settings come with a long one. */}
         {shown.length > 2 && <Everything subtree={subtree} />}
         {shown.length > 2 && <Settings kinds={kinds} journey={now} />}
+        </div>
       </div>
     </ReadingProvider>
   )

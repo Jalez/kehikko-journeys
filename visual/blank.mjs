@@ -155,7 +155,55 @@ const CASES = [
       await place(tab, W, H, true)
     },
   },
+  {
+    /* What the page did since 1.21.1 after it was shown: `repaint` 100 and 500 ms later. */
+    name: 'hidden-switched-shown-repainted',
+    run: async (tab) => {
+      await place(tab, W, H, true)
+      await tell(tab, { fixture: 'scroll', top: 2500 })
+      await place(tab, W, H, false)
+      await tell(tab, { fixture: 'steps', n: 1 })
+      await tell(tab, { fixture: 'steps', n: 40 })
+      await place(tab, W, H, true)
+      await repaintLater(tab)
+    },
+  },
+  {
+    /* The page's own cover: its content `hidden` while a switch is read, then drawn, then the host shows the frame. */
+    name: 'covered-switched-drawn-shown',
+    run: async (tab) => {
+      await place(tab, W, H, true)
+      await tell(tab, { fixture: 'scroll', top: 2500 })
+      await tell(tab, { fixture: 'cover', on: true })
+      await place(tab, W, H, false)
+      await tell(tab, { fixture: 'steps', n: 40 })
+      await tell(tab, { fixture: 'scroll', top: 2500 })
+      await tell(tab, { fixture: 'cover', on: false })
+      await place(tab, W, H, true)
+      await repaintLater(tab)
+    },
+  },
+  {
+    name: 'covered-at-zero-drawn-grown',
+    run: async (tab) => {
+      await tell(tab, { fixture: 'cover', on: true })
+      await tell(tab, { fixture: 'scroll', top: 2500 })
+      await tell(tab, { fixture: 'cover', on: false })
+      await tell(tab, { fixture: 'scroll', top: 2500 })
+      await place(tab, W, H, true)
+      await repaintLater(tab)
+    },
+  },
 ]
+
+/** The repaint 1.21.1 runs after a show, at the same moments. */
+const repaintLater = (tab) =>
+  tab.evaluate(() => {
+    for (const ms of [100, 500]) setTimeout(() => window.tell({ fixture: 'repaint' }), ms)
+  })
+
+/* When, in ms after the case is done, the frame is photographed: during the repaints and after them. */
+const MOMENTS = [30, 125, 160, 520, 900]
 
 const names = process.argv.slice(2)
 const browsers = names.length ? names : ['chromium', 'webkit']
@@ -175,14 +223,22 @@ for (const name of browsers) {
       const frame = await (await tab.waitForSelector('#frame', { state: 'attached' })).contentFrame()
       await frame.waitForSelector('[data-step="1"]', { state: 'attached' })
       await shot.run(tab)
-      await pause(400)
-      const png = await tab.screenshot({ path: join(shots, `blank-${name}-${shot.name}.png`), clip: { ...AT, width: W, height: H } })
+      const start = Date.now()
+      const pngs = []
+      for (const ms of MOMENTS) {
+        await pause(Math.max(0, start + ms - Date.now()))
+        const last = ms === MOMENTS[MOMENTS.length - 1]
+        const path = join(shots, `blank-${name}-${shot.name}${last ? '' : `-${ms}ms`}.png`)
+        pngs.push([ms, await tab.screenshot({ path, clip: { ...AT, width: W, height: H } })])
+      }
       const at = await tell(tab, { fixture: 'where' })
-      const ink = await inked(judge, png)
-      const said = `${name} ${shot.name}: ${(ink * 100).toFixed(2)}% inked, scrollTop ${at.top} of ${at.height} (${at.client} tall)`
-      console.log(said)
+      for (const [ms, png] of pngs) {
+        const ink = await inked(judge, png)
+        const said = `${name} ${shot.name} +${ms}ms: ${(ink * 100).toFixed(2)}% inked, scrollTop ${at.top} of ${at.height} (${at.client} tall)`
+        console.log(said)
+        if (ink < 0.005) wrong.push(`${said}: BLANK`)
+      }
       if (errors.length) wrong.push(`${name} ${shot.name}: ${errors.join('; ')}`)
-      if (ink < 0.005) wrong.push(`${said}: BLANK`)
       await context.close()
     }
   } finally {
