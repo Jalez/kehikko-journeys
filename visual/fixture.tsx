@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 
 import '../src/index.css'
-import { repaint, thisPage } from '../src/repaint.ts'
 
 import { Journey, PAGE_COLUMN } from '../src/app.tsx'
 import type { JourneyView, Step, SubtreeView } from '../src/kinds.ts'
@@ -116,8 +115,10 @@ const kinds = { kinds: shipped.kinds, kept: false, trouble: null, changes: [], o
 
 /*
  * The page as a host frames it (`blank.mjs`): a frame posts `{ fixture: 'steps', n }` to give the journey n steps (a
- * switch to a shorter or longer journey) and `{ fixture: 'scroll', top }` to scroll it as a kept view is given back,
- * and is answered `{ fixture: 'at', ... }` with where the page stands. Nothing posts these to the photographed page.
+ * switch to a shorter or longer journey), `{ fixture: 'scroll', top }` to scroll it as a kept view is given back and
+ * `{ fixture: 'cover', on }` to hide the content under the page's own loading line as `App` does while a switch is
+ * read, and is answered `{ fixture: 'at', ... }` with where the page stands. Nothing posts these to the photographed
+ * page.
  */
 function useSteps(): { shown: Step[]; covered: boolean } {
   const [n, setN] = useState(steps.length)
@@ -129,7 +130,6 @@ function useSteps(): { shown: Step[]; covered: boolean } {
       if (said?.fixture === 'steps' && typeof said.n === 'number') setN(said.n)
       else if (said?.fixture === 'scroll' && typeof said.top === 'number') box.scrollTop = said.top
       else if (said?.fixture === 'cover') setCovered(said.on === true)
-      else if (said?.fixture === 'repaint') repaint(thisPage())
       else if (said?.fixture !== 'where') return
       setTimeout(() => window.parent.postMessage({ fixture: 'at', top: box.scrollTop, height: box.scrollHeight, client: box.clientHeight }, '*'), 50)
     }

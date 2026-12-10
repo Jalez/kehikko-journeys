@@ -174,8 +174,8 @@ export function App() {
           />
         )}
         {/* A plain block, hidden or not. It was `display: contents` when shown, and a box that goes
-            from `display: none` to `contents` is one more thing whose children WebKit has had to be
-            told to repaint (`src/repaint.ts`); a block costs nothing here, the column has no gap. */}
+            from `display: none` to `contents` is one more box WebKit has to rebuild when it comes
+            back; a block costs nothing here, the column has no gap. */}
         <div hidden={whole}>
         <Head journey={state.journey} />
         {!state.framed && <Picker index={state.index} journey={state.journey} />}

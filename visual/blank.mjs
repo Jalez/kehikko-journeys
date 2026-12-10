@@ -156,19 +156,6 @@ const CASES = [
     },
   },
   {
-    /* What the page did since 1.21.1 after it was shown: `repaint` 100 and 500 ms later. */
-    name: 'hidden-switched-shown-repainted',
-    run: async (tab) => {
-      await place(tab, W, H, true)
-      await tell(tab, { fixture: 'scroll', top: 2500 })
-      await place(tab, W, H, false)
-      await tell(tab, { fixture: 'steps', n: 1 })
-      await tell(tab, { fixture: 'steps', n: 40 })
-      await place(tab, W, H, true)
-      await repaintLater(tab)
-    },
-  },
-  {
     /* The page's own cover: its content `hidden` while a switch is read, then drawn, then the host shows the frame. */
     name: 'covered-switched-drawn-shown',
     run: async (tab) => {
@@ -180,7 +167,6 @@ const CASES = [
       await tell(tab, { fixture: 'scroll', top: 2500 })
       await tell(tab, { fixture: 'cover', on: false })
       await place(tab, W, H, true)
-      await repaintLater(tab)
     },
   },
   {
@@ -191,19 +177,12 @@ const CASES = [
       await tell(tab, { fixture: 'cover', on: false })
       await tell(tab, { fixture: 'scroll', top: 2500 })
       await place(tab, W, H, true)
-      await repaintLater(tab)
     },
   },
 ]
 
-/** The repaint 1.21.1 runs after a show, at the same moments. */
-const repaintLater = (tab) =>
-  tab.evaluate(() => {
-    for (const ms of [100, 500]) setTimeout(() => window.tell({ fixture: 'repaint' }), ms)
-  })
-
-/* When, in ms after the case is done, the frame is photographed: during the repaints and after them. */
-const MOMENTS = [30, 125, 160, 520, 900]
+/* When, in ms after the case is done, the frame is photographed: at once, and after anything could have settled. */
+const MOMENTS = [30, 160, 900]
 
 const names = process.argv.slice(2)
 const browsers = names.length ? names : ['chromium', 'webkit']
