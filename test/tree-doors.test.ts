@@ -3,7 +3,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { PLACE_PARAM, PLACE_TOKEN_ARG, doorPlaceSchema } from 'kehikot-module-protocol'
+
 import { answer } from '../doors.ts'
+import { DRAFT_HOST } from '../drafts.ts'
 import { ASK } from '../project.ts'
 import { knowTree } from '../spaces.ts'
 
@@ -43,8 +46,10 @@ function onTree(name: string): string {
   return dir
 }
 
-const tool = async (name: string, args: Record<string, unknown>): Promise<string> => {
-  const reply = await answer('POST', '/mcp', new URLSearchParams(), { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, null)
+const TOKEN = 'k'.repeat(43)
+
+const tool = async (name: string, args: Record<string, unknown>, query = new URLSearchParams()): Promise<string> => {
+  const reply = await answer('POST', '/mcp', query, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, null)
   return (reply!.body as { result: { content: { text: string }[] } }).result.content.map((one) => one.text).join('\n')
 }
 
@@ -102,6 +107,94 @@ describe('a tool about a journey takes `space`', () => {
     expect(said(await read('auth/login/forms'))).toEqual(['0:auth/login/forms:Forms', '1:auth/login/forms/reset:-'])
   })
 
+  /* Jalez/kehikko#722: `space` left out is the calling conversation's own space, never a journey called "". */
+  test('space left out reads the conversation’s own space, from the door’s URL or from placeToken', async () => {
+    const dir = onTree('own-space')
+    knowTree(dir, null)
+    for (const space of [[], 'auth', 'auth/login/forms']) await tool('create_journey', { project: dir, space })
+    await tool('set_step', { project: dir, space: 'auth/login/forms', title: 'Forms remember', body: 'Do it' })
+    const had = DRAFT_HOST.place
+    const asked: (string | null)[] = []
+    const at = (ids: string[]) => doorPlaceSchema.parse({ token: TOKEN, projectId: 'proj-1234abcd', project: dir, epic: ids[0] ?? null, parts: [], kehikko: null, space: ids.map((id) => ({ id, name: id })) })
+    let current = at(['auth', 'login', 'forms'])
+    DRAFT_HOST.place = async (query) => {
+      asked.push(query.get(PLACE_PARAM))
+      return current
+    }
+    try {
+      expect(await tool('get_journey', { project: dir }, new URLSearchParams({ [PLACE_PARAM]: TOKEN }))).toContain('Forms remember')
+      /* A conversation placed after it started passes its key as an argument. */
+      expect(await tool('get_journey', { project: dir, [PLACE_TOKEN_ARG]: TOKEN })).toContain('Forms remember')
+      expect(asked).toEqual([TOKEN, TOKEN])
+      current = at(['auth'])
+      const read = await tool('get_journey', { project: dir, [PLACE_TOKEN_ARG]: TOKEN })
+      expect(read).toContain('Auth')
+      expect(read).not.toContain('Forms remember')
+      /* A place that is Root is Root. */
+      current = at([])
+      expect(await tool('get_journey', { project: dir, [PLACE_TOKEN_ARG]: TOKEN })).toContain('Root')
+    } finally {
+      DRAFT_HOST.place = had
+    }
+  })
+
+  test('space left out with no place known is refused in words, not read as a journey called ""', async () => {
+    const dir = onTree('unplaced')
+    knowTree(dir, null)
+    for (const space of ['auth']) await tool('create_journey', { project: dir, space })
+    const said = await tool('get_journey', { project: dir })
+    expect(said).toContain('Which space?')
+    expect(said).toContain(PLACE_TOKEN_ARG)
+    expect(said).not.toContain('No journey ""')
+    /* Nothing is written where the conversation's space is not known. */
+    expect(await tool('set_step', { project: dir, title: 'Lost', body: 'Nowhere' })).toContain('Nothing was done')
+    expect(existsSync(join(dir, '.kehikot', 'modules', 'journeys', 'journeys.json'))).toBe(false)
+    /* A list still falls to Root, which holds every journey. */
+    expect(await tool('list_journeys', { project: dir })).toContain('auth')
+  })
+
+  /* Jalez/kehikko#734: no tool falls back to Root when the conversation's place is not known — create_journey made a stray Root journey. */
+  test('every tool about one journey refuses with no space and no place, and none writes Root', async () => {
+    const dir = onTree('unplaced-every')
+    knowTree(dir, null)
+    const reply = await answer('POST', '/mcp', new URLSearchParams(), { jsonrpc: '2.0', id: 1, method: 'tools/list' }, null)
+    const tools = (reply!.body as { result: { tools: { name: string; inputSchema: { properties: Record<string, unknown> } }[] } }).result.tools
+    const spaced = tools.filter((one) => Object.hasOwn(one.inputSchema.properties, 'space') && one.name !== 'list_journeys').map((one) => one.name)
+    expect(spaced).toContain('create_journey')
+    expect(spaced.length).toBeGreaterThanOrEqual(20)
+    for (const name of spaced) {
+      const said = await tool(name, { project: dir, title: 'Lost', body: 'Nowhere', step: 'x', position: 1 })
+      expect(`${name}: ${said}`).toContain('Which space?')
+    }
+    expect(existsSync(join(dir, '.kehikot', 'modules', 'journeys', 'journeys.json'))).toBe(false)
+  })
+
+  test('create_journey with no space from a placed conversation begins the journey of that space, and take_back removes it while untouched', async () => {
+    const dir = onTree('own-space-create')
+    knowTree(dir, null)
+    const had = DRAFT_HOST.place
+    DRAFT_HOST.place = async () =>
+      doorPlaceSchema.parse({ token: TOKEN, projectId: 'proj-1234abcd', project: dir, epic: 'auth', parts: [], kehikko: null, space: ['auth', 'login', 'forms'].map((id) => ({ id, name: id })) })
+    try {
+      const said = await tool('create_journey', { project: dir, [PLACE_TOKEN_ARG]: TOKEN })
+      const deep = join(dir, '.kehikot', 'spaces', 'auth', 'spaces', 'login', 'spaces', 'forms', 'modules', 'journeys', 'journeys.json')
+      expect(JSON.parse(readFileSync(deep, 'utf8')).journeys.forms.title).toBe('Forms')
+      expect(existsSync(join(dir, '.kehikot', 'modules', 'journeys', 'journeys.json'))).toBe(false)
+      /* Begun by mistake, it is taken back by the change the answer names. */
+      const change = /The change is ([0-9a-f]+)/.exec(said)?.[1] ?? ''
+      expect(change).not.toBe('')
+      expect(await tool('take_back', { project: dir, change })).toContain('Took back: the journey of auth/login/forms')
+      expect(JSON.parse(readFileSync(deep, 'utf8')).journeys.forms).toBeUndefined()
+      /* Once something has happened in it, it is the person's: take_back refuses and it stays. */
+      const again = /The change is ([0-9a-f]+)/.exec(await tool('create_journey', { project: dir, [PLACE_TOKEN_ARG]: TOKEN }))?.[1] ?? ''
+      await tool('set_step', { project: dir, [PLACE_TOKEN_ARG]: TOKEN, title: 'Forms remember', body: 'Do it' })
+      expect(await tool('take_back', { project: dir, change: again })).toContain('it is the person’s now')
+      expect(JSON.parse(readFileSync(deep, 'utf8')).journeys.forms.steps[0].title).toBe('Forms remember')
+    } finally {
+      DRAFT_HOST.place = had
+    }
+  })
+
   test('a space not in the tree is refused in words, and nothing is written', async () => {
     const dir = onTree('refused')
     knowTree(dir, null)
@@ -142,6 +235,21 @@ describe('the first journey of a space the host’s tree holds', () => {
     /* A space the tree does not hold is refused, and no folder is made for it. */
     expect(await tool('set_journey', { project: dir, space: 'auth/nowhere', lede: 'x' })).toContain('Nothing was done')
     expect(existsSync(join(dir, '.kehikot', 'spaces', 'auth', 'spaces', 'nowhere'))).toBe(false)
+  })
+
+  test('a journey set_journey began is taken back by the change it names, while nothing more has happened in it', async () => {
+    const dir = onTree('set-first-back')
+    knowTree(dir, null)
+    const said = await tool('set_journey', { project: dir, space: 'auth/login', lede: 'Wrong place.' })
+    const change = /The change is ([0-9a-f]+)/.exec(said)?.[1] ?? ''
+    expect(change).not.toBe('')
+    expect(await tool('take_back', { project: dir, change })).toContain('Took back: the journey of auth/login')
+    expect(JSON.parse(readFileSync(file(dir, ['auth', 'login']), 'utf8')).journeys.login).toBeUndefined()
+    /* Written in again since, it stays. */
+    const kept = /The change is ([0-9a-f]+)/.exec(await tool('set_journey', { project: dir, space: 'auth/login', lede: 'Right place.' }))?.[1] ?? ''
+    await tool('set_journey', { project: dir, space: 'auth/login', callout: 'Somebody wrote here.' })
+    expect(await tool('take_back', { project: dir, change: kept })).toContain('it is the person’s now')
+    expect(JSON.parse(readFileSync(file(dir, ['auth', 'login']), 'utf8')).journeys.login.callout).toBe('Somebody wrote here.')
   })
 
   test('in a project kept the flat way, set_journey still refuses a journey no host epic stands behind', async () => {

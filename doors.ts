@@ -23,7 +23,7 @@ import {
 } from './src/gates.ts'
 import { workStages } from './work.ts'
 import { askToStart, askedSteps, keepAsked } from './starts.ts'
-import { changesFor, changesOf, changeSaid, closeStep, dropStep, makeEpic, moveOut, putAway, reopenStep, setAside, stopped, takeBack, told, touches, type Lived } from './life.ts'
+import { changesFor, changesOf, changeSaid, closeStep, dropStep, journeyBegun, makeEpic, moveOut, putAway, reopenStep, setAside, stopped, takeBack, told, touches, type Lived } from './life.ts'
 import { answerAsk, asksOf } from './asks.ts'
 import { callCallerTool, isCallerTool, listedFor } from './stepTools.ts'
 import { DRAFT_EVENTS_PATH } from './wire/draft.ts'
@@ -36,7 +36,7 @@ import { ASKED_CAME, type AskedToStart } from './src/asked.ts'
 import { changeIn, changeOutcome, replaceOutcomes } from './src/doneWhen.ts'
 
 import { JOURNEYS_KEEP, listedBy, type Keeper } from './keeper.ts'
-import { DRAFT_ID, LIMITS, PART_ID, PLACE_TOKEN, PLACE_TOKEN_ARG, manifestSchema, nest, nodeOf, slugFrom, spaceArgument, spaceKeyOf, spaceOfKey, toolsForCaller, type Manifest, type Nested } from 'kehikot-module-protocol'
+import { DRAFT_ID, LIMITS, PART_ID, PLACE_PARAM, PLACE_TOKEN, PLACE_TOKEN_ARG, manifestSchema, nest, nodeOf, slugFrom, spaceArgument, spaceKeyOf, spaceOfKey, toolsForCaller, type Manifest, type Nested } from 'kehikot-module-protocol'
 import { NOT_A_SPACE_YET, startSpaceOfStep, stepPart } from './src/part.ts'
 import { ID, MANIFEST as DECLARED, VERSION } from './manifest.ts'
 import { serveFrom, skillAt, skillDeclarations } from './skills.ts'
@@ -696,7 +696,10 @@ const PATCHABLE = ['title', 'body', 'refs', 'notes', 'part', 'under', 'phase', '
 
 /** One step's change on `patch_step`: the fields it names, and nothing it left out. */
 interface StepPatch {
+  /** The id of the step's part, or '' when the patch names the step by `position`. */
   step: string
+  /** The step's 1-based position, read only when `step` is ''. A step in no part has no id, and is named so. */
+  position?: number
   fields: Partial<StepFields>
   given: Given
   named: string[]
@@ -708,8 +711,10 @@ interface StepPatch {
  * would otherwise erase what it meant to change.
  */
 function patchIn(bag: Record<string, unknown>): { ok: false; error: string } | { ok: true; patch: StepPatch } {
-  const step = str(bag.step, MAX_PART)
-  if (!step) return { ok: false, error: 'Which step? Pass `step`, the id of its part from `get_journey`.' }
+  const id = str(bag.step, MAX_PART)
+  const at = id ? undefined : position(bag.position)
+  if (!id && at === undefined) return { ok: false, error: 'Which step? Pass `step`, the id of its part from `get_journey`, or its 1-based `position` (a step in no part has no id).' }
+  const step = id || `position ${at}`
   const passed = (key: string) => Object.hasOwn(bag, key) && bag[key] !== undefined
   const named = PATCHABLE.filter(passed)
   if (!named.length) return { ok: false, error: `Nothing to change on ${step}: pass any of ${andSaid(PATCHABLE.map((key) => `\`${key}\``))}.` }
@@ -728,7 +733,7 @@ function patchIn(bag: Record<string, unknown>): { ok: false; error: string } | {
   if (passed('refs')) fields.refs = list(bag.refs, MAX_REF)
   if (passed('notes')) fields.notes = list(bag.notes, MAX_NOTE)
   const { name: _name, ...rest } = given(bag)
-  return { ok: true, patch: { step, fields, given: rest, named } }
+  return { ok: true, patch: { step: id, ...(id ? {} : { position: at }), fields, given: rest, named } }
 }
 
 /**
@@ -756,14 +761,19 @@ function patchSteps(
   const many = patches.length > 1
   const refuse = (i: number, patch: StepPatch, why: string) => ({
     ok: false as const,
-    error: `${many ? `Patch ${i + 1} (${patch.step}): ` : ''}${why.replace(/ The step was not written\.$/, '')} Nothing was written.`,
+    error: `${many ? `Patch ${i + 1} (${patch.step || `position ${patch.position}`}): ` : ''}${why.replace(/ The step was not written\.$/, '')} Nothing was written.`,
   })
   let record = journey
   let said = ''
   const done: { where: number; id: string; named: string[] }[] = []
   for (const [i, patch] of patches.entries()) {
-    const at = stepOfPart(record, patch.step)
-    if (at < 0) return refuse(i, patch, `${notAStep(record, patch.step).replace(', or a 1-based `position`', '')} A patch changes a step that exists; \`set_step\` adds one.`)
+    /* By the id of its part, or by its position: a step in no part has no id, and its position is the only name
+       `get_journey` gives it. A patch never moves a step, so a position means the same step all through one call. */
+    const at = patch.step ? stepOfPart(record, patch.step) : (patch.position ?? 0) - 1
+    if (patch.step && at < 0) return refuse(i, patch, `${notAStep(record, patch.step)} A patch changes a step that exists; \`set_step\` adds one.`)
+    if (!patch.step && (at < 0 || at >= record.steps.length)) {
+      return refuse(i, patch, `${slug} has ${record.steps.length} step${record.steps.length === 1 ? '' : 's'}, so there is no position ${patch.position}. A patch changes a step that exists; \`set_step\` adds one.`)
+    }
     if (keeper.by === 'journeys' && patch.given.part !== undefined) {
       return refuse(i, patch, '`part` is not taken here: this app keeps this epic’s list of parts for a host that does not, so a step is its own part.')
     }
@@ -774,7 +784,7 @@ function patchSteps(
     if (!out.ok) return refuse(i, patch, out.error)
     record = out.record
     said += out.said
-    done.push({ where: at + 1, id: patch.step, named: patch.named })
+    done.push({ where: at + 1, id: patch.step || (stepPart(record.steps[at]) ?? 'in no part'), named: patch.named })
   }
   const circle = cycleSaid(record.steps)
   if (circle) return { ok: false, error: circle }
@@ -1449,11 +1459,16 @@ function setProse(
   const store = begun ? held(project) : first
   const journey = had ?? begun?.journey
   /* A refusal after the journey was begun says so: the begun journey stays, and "nothing was written" would be untrue. */
-  const refused = (error: string, status?: number) => ({
-    ok: false as const,
-    ...(status === undefined ? {} : { status }),
-    error: begun ? `${error.replace(/ Nothing was written\.$/, '')} The journey of ${slug || 'Root'} was begun first, as \`create_journey\` begins it, and stays; its prose was not written.` : error,
-  })
+  const refused = (error: string, status?: number) => {
+    /* Begun only at the MCP door (`begin`), so an agent's: kept as a change while it is exactly as begun, for `take_back`. */
+    const kept = begun ? journeyBegun(project, slug, 'agent') : null
+    const back = kept ? ` \`take_back\` with change ${kept.view.id} removes it while nothing has happened in it.${kept.unkept}` : ''
+    return {
+      ok: false as const,
+      ...(status === undefined ? {} : { status }),
+      error: begun ? `${error.replace(/ Nothing was written\.$/, '')} The journey of ${slug || 'Root'} was begun first, as \`create_journey\` begins it, and stays; its prose was not written.${back}` : error,
+    }
+  }
   if (!journey) {
     return {
       ok: false,
@@ -1715,7 +1730,7 @@ function stepsSaid(journey: Journey, keeper: Keeper, unsettled: boolean): string
       'PARTS: the list of this epic’s parts is kept by the host, in the epic’s own file; this app keeps one step for a '
       + 'part, filed under the part’s id. `groups` in the JSON below is from before that and is not read. '
       + (lines.length
-        ? `Each step by position, with the id of its part (what \`step\` takes) and what the part is called:\n${lines.join('\n')}\n`
+        ? `Each step by position, with the id of its part (what \`step\` takes) and what the part is called; a step in no part has no id, and is named by its \`position\`:\n${lines.join('\n')}\n`
         : 'No step is written yet.\n')
       + (stepless.length
         ? `PARTS WITH NO STEP (pass the id as \`part\` to \`set_step\` to write its step): ${stepless.map((one) => `${one.id} “${one.name}”`).join(', ')}\n`
@@ -1851,7 +1866,8 @@ const OUTCOME_ITEM = {
 
 /** What a step's patch takes, on `patch_step` and in each of `patch_steps`. */
 const PATCH_FIELDS = {
-  step: { type: 'string', description: 'The id of the step to change, from `get_journey`' },
+  step: { type: 'string', description: 'The id of the step to change, from `get_journey`. Instead of `position`.' },
+  position: { type: 'integer', description: 'The step’s 1-based position, from `get_journey`, instead of `step`: how a step that is in no part, and so has no id, is named.' },
   title: { type: 'string', description: "What becomes true, phrased from the user's side" },
   body: { type: 'string', description: 'Why it matters and where it stands. 150 words at most. "" clears it.' },
   refs: { type: 'array', items: { type: 'string' }, description: 'The whole list of refs, e.g. ["#2274", "gh#41"]. [] clears it.' },
@@ -2019,7 +2035,8 @@ const TOOLS: Record<string, { description: string; schema: object; annotations: 
       'not read as a journey. On a project kept as a tree of spaces, any space the host’s tree holds, at any depth, ' +
       'is begun here with the space’s name as its title, and a canvas on that space shows it. If no host holds that ' +
       'epic here, pass `title` to make a journey that stands on its own; no canvas will point at it until an epic ' +
-      'with that slug exists.',
+      'with that slug exists. The answer names a change: `take_back` with it removes the journey begun by mistake, ' +
+      'while nothing has happened in it.',
     schema: {
       type: 'object',
       properties: {
@@ -2038,7 +2055,12 @@ const TOOLS: Record<string, { description: string; schema: object; annotations: 
       if ('error' in named) return named.error
       const out = createJourney(named.project, str(args.slug, MAX_SLUG), { title: str(args.title, MAX_TITLE) })
       if (!out.ok) return out.error
-      return begun(out, dataFile(named.project, out.journey.slug).path)
+      /* Kept so that a journey begun by mistake — in the wrong space — can be taken back while nothing has happened in it. */
+      const kept = journeyBegun(named.project, out.journey.slug, 'agent')
+      const back = kept
+        ? ` The change is ${kept.view.id}: \`take_back\` with it removes this journey while nothing has happened in it; after that it is the person’s.${kept.unkept}`
+        : ''
+      return begun(out, dataFile(named.project, out.journey.slug).path) + back
     },
   },
 
@@ -2122,14 +2144,21 @@ const TOOLS: Record<string, { description: string; schema: object; annotations: 
       const slug = out.journey.slug
       /* A space with no journey yet had one begun first: said, as `create_journey` says it. */
       const first = out.begun ? `${begun(out.begun, dataFile(named.project, slug).path)} ` : ''
+      /* A journey begun here is kept as a change, as it stands after this write, so `take_back` removes it while
+         nothing more has happened in it (Jalez/kehikko#734). */
+      const kept = out.begun ? journeyBegun(named.project, slug, 'agent') : null
+      const back = kept
+        ? ` The change is ${kept.view.id}: \`take_back\` with it removes this journey while nothing more has happened in it; after that it is the person’s.${kept.unkept}`
+        : ''
       if (!out.changed.length) {
-        return `${first}${out.begun ? 'Nothing more was written' : 'Nothing was written'}: ${quoted(out.same)} of ${slug || 'Root'} already ${out.same.length === 1 ? 'reads' : 'read'} so.`
+        return `${first}${out.begun ? 'Nothing more was written' : 'Nothing was written'}: ${quoted(out.same)} of ${slug || 'Root'} already ${out.same.length === 1 ? 'reads' : 'read'} so.${back}`
       }
       return (
         `${first}Set ${quoted(out.changed)} of ${slug}, in ${dataFile(named.project, slug).path} and nowhere else.`
         + (out.removed.length ? ` Removed from \`headings\`, with the references under ${out.removed.length === 1 ? 'it' : 'them'}: ${andSaid(out.removed.map((one) => `“${one}”`))}.` : '')
         + (out.same.length ? ` ${quoted(out.same)} already read so.` : '')
         + out.said
+        + back
       )
     },
   },
@@ -2235,7 +2264,8 @@ const TOOLS: Record<string, { description: string; schema: object; annotations: 
 
   patch_step: {
     description:
-      'Change only some fields of one existing step, named by `step` (the id of its part, from `get_journey`): ' +
+      'Change only some fields of one existing step, named by `step` (the id of its part, from `get_journey`) or by its ' +
+      '1-based `position` — the way to name a step that is in no part, which `get_journey` lists with no id: ' +
       'what you pass is replaced, what you leave out stays as it was. Use it to file a step `under` an objective, give ' +
       'it a `phase`, record its `issue`, its gates (`blockedBy`), its `roles` or what it is done by (`doneWhen`), or correct its title, body, refs or notes ' +
       'without resending the rest. "" clears a string field (`body`, `under`, `phase`, `issue`; a step keeps a `title`), ' +
@@ -2252,7 +2282,7 @@ const TOOLS: Record<string, { description: string; schema: object; annotations: 
         slug: { type: 'string', description: 'The journey’s slug, which is the epic’s' },
         ...PATCH_FIELDS,
       },
-      required: ['project', 'slug', 'step'],
+      required: ['project', 'slug'],
     },
     annotations: { title: 'Change part of a step', readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     run(args) {
@@ -2282,8 +2312,8 @@ const TOOLS: Record<string, { description: string; schema: object; annotations: 
         slug: { type: 'string', description: 'The journey’s slug, which is the epic’s' },
         steps: {
           type: 'array',
-          items: { type: 'object', properties: PATCH_FIELDS, required: ['step'] },
-          description: 'The patches, applied in order: [{ "step": "methods", "under": "evidence", "phase": "concepting" }, …]',
+          items: { type: 'object', properties: PATCH_FIELDS },
+          description: 'The patches, applied in order, each naming its step by `step` or `position`: [{ "step": "methods", "under": "evidence", "phase": "concepting" }, { "position": 7, "refs": ["#12"] }, …]',
         },
       },
       required: ['project', 'slug', 'steps'],
@@ -2505,10 +2535,10 @@ const TOOLS: Record<string, { description: string; schema: object; annotations: 
 
   take_back: {
     description:
-      'Take back one move of a step, one made epic, or what a step’s conversation did to its step (a link, an unlink, a note, a tick, a ' +
+      'Take back one move of a step, one made epic, a journey an agent began with `create_journey`, or what a step’s conversation did to its step (a link, an unlink, a note, a tick, a ' +
       'follow-up step), by its `change` id (from the answer that made it, or `get_journey`): the step goes back where it was, the epic is a ' +
-      'standalone step again, or the link, note, tick or step is undone. Refused, with nothing changed, once something has ' +
-      'happened to it since.',
+      'standalone step again, the journey begun is removed, or the link, note, tick or step is undone. Refused, with nothing changed, once something has ' +
+      'happened to it since: a journey somebody has written in is the person’s, and no door removes it.',
     schema: {
       type: 'object',
       properties: {
@@ -2892,6 +2922,12 @@ for (const tool of Object.values(TOOLS)) {
     ...(project ? { project } : {}),
     ...spaceArgument,
     slug: { type: 'string', description: 'The older spelling of `space`: the journey’s space as its path of ids ("auth", "auth/sign-in").' },
+    /* How a conversation placed after it started has `space` left out mean its own space (`callerPlace`). */
+    [PLACE_TOKEN_ARG]: {
+      type: 'string',
+      pattern: PLACE_TOKEN.source,
+      description: 'This conversation’s Kehikot key, only when Kehikot gave it one in words and a call without it said this conversation’s place is not known. Never another conversation’s key.',
+    },
     ...rest,
   }
   if (schema.required) schema.required = schema.required.filter((one) => one !== 'slug')
@@ -2908,9 +2944,31 @@ async function spacedArguments(name: string, args: Record<string, unknown>, quer
      `catalog/catalog`). The tree is asked only to find the conversation's own place. On the tree, `doorSpaceOf`. */
   const named = explicit ? projectOnTree(args.project) : !slug
   const tree = named ? await doorTree(args.project) : null
-  const place = explicit || slug ? null : await DRAFT_HOST.place(query)
+  const place = explicit || slug ? null : await callerPlace(query, args)
+  /* Nothing named and no place learned: "absent, this conversation's own space" cannot be kept, and falling to Root
+     would read or write the wrong journey in silence — or look for one called "" (Jalez/kehikko#722). Only a list
+     falls to Root, which is every journey, and so holds the conversation's own. */
+  if (!explicit && !slug && !place && name !== 'list_journeys') return { why: UNPLACED }
   const at = journeyKeyOf(args, tree, place)
   return at.ok ? { args: { ...args, slug: at.key } } : { why: `${at.why} Nothing was done.` }
+}
+
+/** What a call that names no space is told when this door does not know the calling conversation's place. */
+const UNPLACED =
+  'Which space? `space` was left out, which means this conversation’s own space, and this door was not told this '
+  + 'conversation’s place: Kehikot puts it on the doors of the modules on the conversation’s kehikko, and a conversation '
+  + `placed after it started has only the key Kehikot gave it in words. Pass \`space\` (its path of ids, [] for Root), or that key as \`${PLACE_TOKEN_ARG}\`. Nothing was done.`
+
+/**
+ * The calling conversation's place, or null: from the place key on the door's URL, else from the `placeToken`
+ * argument a conversation placed after it started passes (`callToken`, as `start_step` reads it).
+ */
+async function callerPlace(query: URLSearchParams, args: Record<string, unknown>): Promise<Awaited<ReturnType<typeof DRAFT_HOST.place>>> {
+  const token = callToken(placeTokenOf(query), args)
+  if (!token) return null
+  const asked = new URLSearchParams(query)
+  asked.set(PLACE_PARAM, token)
+  return DRAFT_HOST.place(asked).catch(() => null)
 }
 
 /**
