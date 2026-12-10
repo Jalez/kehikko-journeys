@@ -130,6 +130,7 @@ function useSteps(): { shown: Step[]; covered: boolean } {
       if (said?.fixture === 'steps' && typeof said.n === 'number') setN(said.n)
       else if (said?.fixture === 'scroll' && typeof said.top === 'number') box.scrollTop = said.top
       else if (said?.fixture === 'cover') setCovered(said.on === true)
+      else if (said?.fixture === 'by' && typeof said.top === 'number') box.scrollTop += said.top
       else if (said?.fixture !== 'where') return
       setTimeout(() => window.parent.postMessage({ fixture: 'at', top: box.scrollTop, height: box.scrollHeight, client: box.clientHeight }, '*'), 50)
     }

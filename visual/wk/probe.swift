@@ -41,7 +41,23 @@ let switchContent: [Step] = [
 ]
 let scrolledDown: [Step] = [s("probe.tell({ fixture: 'scroll', top: 2500 })", 300)]
 
-let sequences: [Sequence] = [
+let back: Step = s("probe.place(380, 600, true)")
+let away: Step = s("probe.place(0, 0, false)", 200)
+
+/* Round 1 found the blank at "away at 0×0, switched, back"; these take it apart. */
+let isolating: [Sequence] = [
+  Sequence(name: "zero-back-unchanged-top", start: true, steps: [away, back]),
+  Sequence(name: "zero-back-unchanged-scrolled", start: true, steps: scrolledDown + [away, back]),
+  Sequence(name: "zero-back-switched-top", start: true, steps: [away] + switchContent.dropLast() + [back]),
+  Sequence(name: "zero-back-scroll-restored-only", start: true, steps: scrolledDown + [away, s("probe.tell({ fixture: 'scroll', top: 2500 })", 20), back]),
+  Sequence(name: "zero-visible-back-scrolled", start: true, steps: scrolledDown + [s("probe.place(0, 0, true)", 200), back]),
+  Sequence(name: "zero-sized-hidden-then-shown", start: true, steps: scrolledDown + [away] + switchContent + [s("probe.place(380, 600, false)", 150), back]),
+  Sequence(name: "zero-back-other-size", start: true, steps: scrolledDown + [away] + switchContent + [s("probe.place(300, 500, true)")]),
+  Sequence(name: "zero-back-no-nudge", start: true, steps: scrolledDown + [away] + switchContent + [s("probe.place(380, 600, true, false)")]),
+  Sequence(name: "kept-size-away-switched-back", start: true, steps: scrolledDown + [s("probe.place(380, 600, false)", 200)] + switchContent + [back]),
+]
+
+let sequences: [Sequence] = isolating + [
   Sequence(name: "control-shown", start: true, steps: []),
   Sequence(name: "first-load-veiled-then-shown", start: false, steps: [s("probe.place(380, 600, false)", 800), s("probe.place(380, 600, true)")]),
   Sequence(name: "first-load-veiled-then-shown-no-nudge", start: false, steps: [s("probe.place(380, 600, false)", 800), s("probe.place(380, 600, true, false)")]),
@@ -168,13 +184,12 @@ final class Probe: NSObject, NSApplicationDelegate, WKNavigationDelegate {
     let screenHeight = NSScreen.screens[0].frame.height
     let topOfContent = window.frame.minY + content.maxY
     let point = CGPoint(x: window.frame.minX + frameRect.midX, y: screenHeight - topOfContent + frameRect.midY)
-    if let move = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) {
-      move.postToPid(getpid())
-    }
-    if let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -1, wheel2: 0, wheel3: 0) {
-      event.location = point
-      event.postToPid(getpid())
-    }
+    guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -1, wheel2: 0, wheel3: 0) else { return }
+    event.location = point
+    event.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(window.windowNumber))
+    event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(window.windowNumber))
+    /* Handed to the window as AppKit hands it a wheel: hit-tested to the web view, then into the frame under it. */
+    if let ns = NSEvent(cgEvent: event) { window.sendEvent(ns) }
   }
 
   /* The share of the frame's pixels that are not its commonest colour. `inWindow`: the image is of the window, title bar included. */
@@ -236,14 +251,21 @@ final class Probe: NSObject, NSApplicationDelegate, WKNavigationDelegate {
         let before = ink(await capture("\(name)-before"), inWindow: true)
         let rendered = ink(await snapshot(), inWindow: false)
         let topBefore = await at()
+        /* The person's remedy, two ways: a one-pixel scroll by script, then a real wheel notch. */
+        _ = await js("probe.tell({ fixture: 'by', top: 1 })")
+        await pause(400)
+        let afterScript = ink(await capture("\(name)-after-1px"), inWindow: true)
+        let topScript = await at()
         wheel()
         await pause(400)
-        let after = ink(await capture("\(name)-after"), inWindow: true)
-        let topAfter = await at()
-        let verdict = before >= 0 && before < 0.005 && after >= 0.02 ? "BLANK-UNTIL-SCROLL" : before >= 0 && before < 0.005 ? "BLANK" : "drawn"
+        let afterWheel = ink(await capture("\(name)-after-wheel"), inWindow: true)
+        let topWheel = await at()
+        /* Blank: the window shows under a quarter of what a fresh render of the same page draws. */
+        let isBlank = { (x: Double) in x >= 0 && rendered > 0.05 && x < rendered * 0.25 }
+        let verdict = isBlank(before) ? (isBlank(afterScript) && isBlank(afterWheel) ? "BLANK" : "BLANK-UNTIL-SCROLL") : "drawn"
         if one.name == "control-shown" && before > 0.02 { controlInked = true }
         if verdict != "drawn" { blank.append("\(name): \(verdict)") }
-        say(String(format: "%@ round %d: window %.2f%% inked before the wheel, %.2f%% after; a fresh render %.2f%%; scrollTop %@ -> %@: %@", one.name, round, before * 100, after * 100, rendered * 100, topBefore, topAfter, verdict))
+        say(String(format: "%@ round %d: window %.2f%% inked; after a 1px scroll %.2f%%; after a wheel %.2f%%; a fresh render %.2f%%; scrollTop %@ -> %@ -> %@: %@", one.name, round, before * 100, afterScript * 100, afterWheel * 100, rendered * 100, topBefore, topScript, topWheel, verdict))
       }
     }
     if !controlInked { say("CAPTURE NOT WORKING: the control frame was not drawn in the window capture") }
