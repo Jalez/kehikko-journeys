@@ -1558,10 +1558,11 @@ export type Begun =
       journey: Journey
       /**
        * What the first record was made from: the host's answer to `epic.get`,
-       * handed over by the page; the host's own file, read here; or nothing,
-       * because no host holds that epic in this project.
+       * handed over by the page; the host's own file, read here; a space the
+       * host's tree of spaces holds, at any depth, whose name is the title; or
+       * nothing, because no host holds that epic in this project.
        */
-      from: 'host-answer' | 'host-file' | 'nothing'
+      from: 'host-answer' | 'host-file' | 'space' | 'nothing'
       /** The host's file, when that is what was read. */
       file: string | null
       /** What reading the host's epic as one step to a part decided; empty when it already was. */
@@ -1632,7 +1633,9 @@ export function createJourney(
   }
 
   let seed: Record<string, unknown> = {}
-  let from: 'host-answer' | 'host-file' | 'nothing' = 'nothing'
+  /* On the tree, `placeOf` found the space in the host's tree at any depth (or refused above): it exists whether or
+     not it is a top-level epic, and a canvas on it shows its journey (Jalez/kehikko#730). */
+  let from: 'host-answer' | 'host-file' | 'space' | 'nothing' = where.node ? 'space' : 'nothing'
   let file: string | null = null
   if (given.seed !== undefined && given.seed !== null) {
     if (typeof given.seed !== 'object' || Array.isArray(given.seed)) {
