@@ -56,6 +56,7 @@ import {
   isSlug,
   journeyIn,
   listJourneys,
+  placeOf,
   planOf,
   projectOf,
   refsOf,
@@ -1430,19 +1431,36 @@ function setProse(
   project: string | null,
   slug: string,
   said: ProseSaid,
+  begin = false,
 ):
   | { ok: false; error: string; status?: number }
-  | { ok: true; journey: Journey; keeper: Keeper; changed: ProseField[]; same: ProseField[]; removed: string[]; said: string } {
+  | { ok: true; journey: Journey; keeper: Keeper; changed: ProseField[]; same: ProseField[]; removed: string[]; said: string; begun?: Extract<ReturnType<typeof createJourney>, { ok: true }> } {
   if (!isJourneyKey(slug)) return { ok: false, error: 'that is not a journey name' }
-  const store = held(project)
-  const nothing = nothingToReadIn(store)
+  const first = held(project)
+  const nothing = nothingToReadIn(first)
   if (nothing) return { ok: false, error: nothing, status: 409 }
-  const journey = journeyIn(store, slug)
+  const had = journeyIn(first, slug)
+  /* An agent's first write to a space that has no journey yet (Jalez/kehikko#730): with `begin`, a space that exists
+     gets its journey begun here, as `create_journey` begins it, and then the prose is written. A space that does not
+     exist is still refused. */
+  const starting = !had && begin && spaceIsThere(project, slug) ? createJourney(project, slug, { title: said.title }) : null
+  if (starting && !starting.ok) return { ok: false, error: starting.error }
+  const begun = starting?.ok ? starting : undefined
+  const store = begun ? held(project) : first
+  const journey = had ?? begun?.journey
+  /* A refusal after the journey was begun says so: the begun journey stays, and "nothing was written" would be untrue. */
+  const refused = (error: string, status?: number) => ({
+    ok: false as const,
+    ...(status === undefined ? {} : { status }),
+    error: begun ? `${error.replace(/ Nothing was written\.$/, '')} The journey of ${slug || 'Root'} was begun first, as \`create_journey\` begins it, and stays; its prose was not written.` : error,
+  })
   if (!journey) {
     return {
       ok: false,
       status: 404,
-      error: `no journey "${slug}" here, so there is no prose to change. Begin one with \`create_journey\`. Nothing was written.`,
+      error: begin
+        ? `no journey "${slug}" here, and no space or epic of that name to begin one for, so there is no prose to change. Name a space the host’s tree holds, or begin one with \`create_journey\` and a \`title\`. Nothing was written.`
+        : `no journey "${slug}" here, so there is no prose to change. Begin one with \`create_journey\`. Nothing was written.`,
     }
   }
 
@@ -1453,7 +1471,7 @@ function setProse(
   if (next.kind === '') delete next.kind
   if (next.keeps === '') delete next.keeps
   const unkind = said.kind ? kindRefused(project, said.kind) : null
-  if (unkind) return { ok: false, error: unkind.replace('The step was not written.', 'Nothing was written.') }
+  if (unkind) return refused(unkind.replace('The step was not written.', 'Nothing was written.'))
   for (const key of LISTS) if (said[key] !== undefined) next[key] = said[key]
   if (said.headings !== undefined) {
     const had = [...(journey.headings ?? [])]
@@ -1469,20 +1487,18 @@ function setProse(
   if (said.phases !== undefined) {
     const had = phasesOf(journey)
     const made = phasesMade(said.phases, had)
-    if (!made.ok) return { ok: false, error: `${made.error} Nothing was written.` }
+    if (!made.ok) return refused(`${made.error} Nothing was written.`)
     const gone = had.filter((was) => !made.phases.some((one) => one.id === was.id))
     const stranded = gone.flatMap((was) => {
       const steps = journey.steps.flatMap((step, i) => (step.phase === was.id ? [`${i + 1} (${nodeId(step, i + 1)})`] : []))
       return steps.length ? [`${was.id} “${was.title}”, which ${steps.length === 1 ? 'step' : 'steps'} ${andSaid(steps)} ${steps.length === 1 ? 'is' : 'are'} in`] : []
     })
     if (stranded.length) {
-      return {
-        ok: false,
-        status: 409,
-        error:
-          `\`phases\` would remove ${andSaid(stranded)}. A step is never left naming a phase the journey does not have: put those steps in `
+      return refused(
+        `\`phases\` would remove ${andSaid(stranded)}. A step is never left naming a phase the journey does not have: put those steps in `
           + 'another phase, or clear theirs, with `phase` on `set_step` ("" clears it), or keep the phase’s `id` in the list to rename it. Nothing was written.',
-      }
+        409,
+      )
     }
     if (made.phases.length) next.phases = made.phases
     else delete next.phases
@@ -1492,10 +1508,10 @@ function setProse(
   const changed = named.filter((key) => JSON.stringify(next[key] ?? null) !== JSON.stringify(journey[key] ?? null))
   const same = named.filter((key) => !changed.includes(key))
   const keeper = keeperIn(store, slug)
-  if (!changed.length) return { ok: true, journey, keeper, changed, same, removed: [], said: '' }
+  if (!changed.length) return { ok: true, journey, keeper, changed, same, removed: [], said: '', begun }
 
   const written = writeJourney(project, next)
-  if (!written.ok) return { ok: false, error: written.error }
+  if (!written.ok) return refused(written.error)
 
   /* The record's title is what this app's page and `list_journeys` show. A
      host keeps a title of its own for the epic, in its own file, which this
@@ -1518,7 +1534,19 @@ function setProse(
     same,
     removed,
     said: hosts + settledSaid(written) + unpublishedSaid(written),
+    begun,
   }
+}
+
+/**
+ * Whether the space with this key exists, so that a first write may begin its journey: on the tree, the host's tree
+ * of spaces holds it at any depth (`placeOf`, which refuses a space it does not hold); in a project kept the flat
+ * way, where a journey is an epic's, the host holds that epic.
+ */
+function spaceIsThere(project: string | null, key: string): boolean {
+  const where = placeOf(project, key)
+  if ('error' in where) return false
+  return where.node !== null || hostEpic(project, key).found === 'epic'
 }
 
 /**
@@ -1988,8 +2016,10 @@ const TOOLS: Record<string, { description: string; schema: object; annotations: 
       '.kehikot/host/epics/<slug>.json in the project (.kehikot/kehikko/ from an older host), once and without changing it — because from the moment ' +
       'a record exists a host answers from the record and not from its file, and an empty one would hide every ' +
       'step already written. Refused, with nothing written, if the journey already exists or if that file does ' +
-      'not read as a journey. If no host holds that epic here, pass `title` to make a journey that stands on its ' +
-      'own; no canvas will point at it until an epic with that slug exists.',
+      'not read as a journey. On a project kept as a tree of spaces, any space the host’s tree holds, at any depth, ' +
+      'is begun here with the space’s name as its title, and a canvas on that space shows it. If no host holds that ' +
+      'epic here, pass `title` to make a journey that stands on its own; no canvas will point at it until an epic ' +
+      'with that slug exists.',
     schema: {
       type: 'object',
       properties: {
@@ -2031,7 +2061,9 @@ const TOOLS: Record<string, { description: string; schema: object; annotations: 
       'removes them all; a heading that keeps its name keeps anything else stored on it. `title` can be changed ' +
       'and not cleared, and the epic’s own title in a host is the host’s: the answer says when the two differ. ' +
       'Nothing is cut to fit — text that is too long, or a list that is not one, is refused with nothing ' +
-      'written. A call that changes nothing writes nothing. This does not write steps, dependencies or the ' +
+      'written. A call that changes nothing writes nothing. On a space that exists and has no journey yet — any space ' +
+      'the host’s tree holds, at any depth — the journey is begun first, as `create_journey` begins it, and the answer ' +
+      'says so; a space that does not exist is refused. This does not write steps, dependencies or the ' +
       'epic’s parts, and no other journey in the file is rewritten. The answer says which fields changed.',
     schema: {
       type: 'object',
@@ -2084,15 +2116,17 @@ const TOOLS: Record<string, { description: string; schema: object; annotations: 
       if ('error' in named) return named.error
       const asked = proseSaid(args)
       if (!asked.ok) return asked.error
-      const out = setProse(named.project, str(args.slug, MAX_SLUG), asked.said)
+      const out = setProse(named.project, str(args.slug, MAX_SLUG), asked.said, true)
       if (!out.ok) return out.error
       const quoted = (keys: string[]) => andSaid(keys.map((key) => `\`${key}\``))
       const slug = out.journey.slug
+      /* A space with no journey yet had one begun first: said, as `create_journey` says it. */
+      const first = out.begun ? `${begun(out.begun, dataFile(named.project, slug).path)} ` : ''
       if (!out.changed.length) {
-        return `Nothing was written: ${quoted(out.same)} of ${slug} already ${out.same.length === 1 ? 'reads' : 'read'} so.`
+        return `${first}${out.begun ? 'Nothing more was written' : 'Nothing was written'}: ${quoted(out.same)} of ${slug || 'Root'} already ${out.same.length === 1 ? 'reads' : 'read'} so.`
       }
       return (
-        `Set ${quoted(out.changed)} of ${slug}, in ${dataFile(named.project, slug).path} and nowhere else.`
+        `${first}Set ${quoted(out.changed)} of ${slug}, in ${dataFile(named.project, slug).path} and nowhere else.`
         + (out.removed.length ? ` Removed from \`headings\`, with the references under ${out.removed.length === 1 ? 'it' : 'them'}: ${andSaid(out.removed.map((one) => `“${one}”`))}.` : '')
         + (out.same.length ? ` ${quoted(out.same)} already read so.` : '')
         + out.said
@@ -2960,6 +2994,12 @@ function begun(out: Extract<ReturnType<typeof createJourney>, { ok: true }>, whe
   }
   if (out.from === 'host-answer') {
     return `Began ${out.journey.slug} from what the host holds for that epic: ${held}. ${kept}`
+  }
+  if (out.from === 'space') {
+    return (
+      `Began the journey of the space ${out.journey.slug || 'Root'}, which the host’s tree of spaces holds, as “${out.journey.title}”: ${held}. `
+      + `${kept} A canvas on that space shows it, and the journeys of the spaces above it list it.`
+    )
   }
   return (
     `Began ${out.journey.slug} with a title and nothing else: no host holds an epic by that name in this project. `
