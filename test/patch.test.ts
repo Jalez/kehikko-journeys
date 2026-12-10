@@ -41,13 +41,13 @@ const flat = {
 const LISTED = ['sign-in', 'rows', 'export', 'access', 'audit'].map((id) => ({ id, name: id }))
 
 /** A project with the flat journey, and the host's own file for the epic listing `parts` unless it is null. */
-function project(parts: { id: string; name: string }[] | null = LISTED) {
+function project(parts: { id: string; name: string }[] | null = LISTED, road: typeof flat = flat) {
   const root = mkdtempSync(join(tmpdir(), 'journeys-patch-'))
   made.push(root)
   const dir = join(root, KEHIKOT_DIR, moduleFolder(ID))
   mkdirSync(dir, { recursive: true })
   const file = join(dir, 'journeys.json')
-  writeFileSync(file, `${JSON.stringify({ version: 1, journeys: { road: flat } }, null, 2)}\n`)
+  writeFileSync(file, `${JSON.stringify({ version: 1, journeys: { road } }, null, 2)}\n`)
   if (parts) {
     const epics = join(root, KEHIKOT_DIR, 'host', 'epics')
     mkdirSync(epics, { recursive: true })
@@ -111,6 +111,42 @@ describe('patch_step changes only what it is given', () => {
     expect(at.call('patch_step', { step: 'audit', part: 'export' })).toContain('already has its step')
     expect(at.call('patch_step', { step: 'rows', part: 'access' })).toContain('does not move to another part')
     expect(at.call('patch_step', { step: 'rows', part: '' })).toContain('is not cleared')
+    expect(at.raw()).toBe(before)
+  })
+})
+
+/* Jalez/kehikko#723: a step in no part has no id, and is named by its position, as `get_journey` lists it. */
+describe('patch_step names a step in no part by its position', () => {
+  const partless = { title: 'Rows came from another epic', body: 'Filed under rows.', refs: ['#5'], notes: ['keep me'], under: 'rows' }
+  const tree = { ...flat, steps: [...flat.steps, partless] } as unknown as typeof flat
+
+  test('`position` changes only what is passed on a step that is in no part', () => {
+    const at = project(LISTED, tree)
+    expect(at.call('get_journey')).toMatch(/5\t—\tin no part/)
+    const said = at.call('patch_step', { position: 5, refs: ['#5', '#6'] })
+    expect(said).toContain('Patched step 5 of road (in no part): `refs`')
+    expect(at.steps()[4]).toEqual({ ...partless, refs: ['#5', '#6'] })
+    expect(at.steps().slice(0, 4)).toEqual(flat.steps)
+  })
+
+  test('in patch_steps too, beside steps named by id; `part` then files it under a listed part', () => {
+    const at = project(LISTED, tree)
+    const said = at.call('patch_steps', { steps: [{ position: 5, notes: [] }, { step: 'rows', phase: 'concepting' }] })
+    expect(said).toContain('Patched 2 steps')
+    expect(said).toContain('5\tin no part\t`notes`')
+    expect(at.steps()[4]).toEqual({ ...partless, notes: [] })
+    expect(at.call('patch_step', { position: 5, part: 'access' })).toContain('Patched step 5 of road (access)')
+    expect(at.steps()[4]!.part).toBe('access')
+  })
+
+  test('a position that is no step is refused and nothing is written; a wrong id says to pass a position', () => {
+    const at = project(LISTED, tree)
+    const before = at.raw()
+    expect(at.call('patch_step', { position: 9, body: 'x' })).toContain('road has 5 steps, so there is no position 9')
+    expect(at.call('patch_steps', { steps: [{ step: 'rows', body: 'x' }, { position: 9, body: 'x' }] })).toContain('Patch 2 (position 9):')
+    const wrong = at.call('patch_step', { step: '#5', body: 'x' })
+    expect(wrong).toContain('5 ?')
+    expect(wrong).toContain('`position`')
     expect(at.raw()).toBe(before)
   })
 })

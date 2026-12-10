@@ -1,4 +1,4 @@
-import { LIMITS, SPACE_ID, doorSpaceOf, flatten, inSubtree, rooted, spaceKeyOf, spaceOfKey, type SpaceHold, type SpaceLike, type SpaceNode } from 'kehikot-module-protocol'
+import { LIMITS, SPACE_ID, doorSpaceOf, flatten, inSubtree, placeSpaceIds, rooted, spaceKeyOf, spaceOfKey, type SpaceHold, type SpaceLike, type SpaceNode } from 'kehikot-module-protocol'
 import { askHost, projectOnTree } from 'kehikot-module-protocol/serve'
 
 import { ID } from './manifest.ts'
@@ -112,7 +112,9 @@ export function journeyKeyOf(
     /* Nothing named and no tree to find a place's space in: the same rule over an empty tree, the conversation's
        own place as it says it, else Root. */
     const own = doorSpaceOf({}, [], place)
-    return own.ok ? { ok: true, key: keyOf(own.ids) } : { ok: true, key: keyOf(place?.space?.map((one) => one.id) ?? []) }
+    if (own.ok) return { ok: true, key: keyOf(own.ids) }
+    /* Its place as it says it: its space, else its epic and parts — an older host names a place by those alone. */
+    return { ok: true, key: keyOf(placeSpaceIds({ epic: place?.epic, parts: place?.parts, space: place?.space?.map((one) => one.id) })) }
   }
   const at = doorSpaceOf(space === undefined ? {} : { space }, tree, place)
   return at.ok ? { ok: true, key: keyOf(at.ids) } : { ok: false, why: at.why }
