@@ -1,5 +1,6 @@
 import { nameOfPart } from '../journeys.ts'
 import type { JourneyView, SubtreeView } from '../kinds.ts'
+import { NOT_MOVED_SAID, STILL_FLAT_SAID } from '../flat.ts'
 
 /** What the page says above the journeys of the spaces under the one open. */
 export const EVERYTHING_SAID =
@@ -17,22 +18,32 @@ export const EVERYTHING_SAID =
  * References are drawn as plain names, not links: links come from a tracker reading, and none is asked for a
  * whole subtree at once.
  */
-export function Everything({ subtree }: { subtree: SubtreeView | null }) {
+export function Everything({ subtree, onTree = true }: { subtree: SubtreeView | null; onTree?: boolean }) {
   if (subtree !== null && subtree.children.length === 0) return null
+  /* A project still in the old flat layout: why a space has no journey is said once, each such space says it briefly. */
+  const flat = !onTree && subtree !== null && subtree.children.some(withoutJourney)
   return (
     <section data-everything className="mt-4 grid gap-4">
       <p className="text-[0.82rem] leading-6 text-muted-foreground">{EVERYTHING_SAID}</p>
+      {flat && (
+        <p data-still-flat className="text-[0.82rem] leading-6 text-muted-foreground">
+          {STILL_FLAT_SAID}
+        </p>
+      )}
       {subtree === null ? (
         <p className="text-[0.82rem] text-muted-foreground">Reading the journeys under this space…</p>
       ) : (
-        subtree.children.map((child) => <SpaceJourneys key={child.ids.join('/')} space={child} depth={1} />)
+        subtree.children.map((child) => <SpaceJourneys key={child.ids.join('/')} space={child} depth={1} onTree={onTree} />)
       )}
     </section>
   )
 }
 
+/** Whether a space, or one under it, has no journey. */
+const withoutJourney = (space: SubtreeView): boolean => space.journey === null || space.children.some(withoutJourney)
+
 /** One space under the open one: its heading, its journey or that it has none, then its children, each the same way. */
-function SpaceJourneys({ space, depth }: { space: SubtreeView; depth: number }) {
+function SpaceJourneys({ space, depth, onTree }: { space: SubtreeView; depth: number; onTree: boolean }) {
   const key = space.ids.join('/')
   const id = `space-${key.replace(/\//g, '--')}`
   return (
@@ -41,9 +52,9 @@ function SpaceJourneys({ space, depth }: { space: SubtreeView; depth: number }) 
         <span>{space.journey?.title || space.name}</span>
         <span className="font-mono text-[0.72rem] font-normal text-muted-foreground">{key}</span>
       </h2>
-      {space.journey === null ? <p className="text-[0.82rem] text-muted-foreground">No journey yet.</p> : <Steps journey={space.journey} />}
+      {space.journey === null ? <p className="text-[0.82rem] text-muted-foreground">{onTree ? 'No journey yet.' : NOT_MOVED_SAID}</p> : <Steps journey={space.journey} />}
       {space.children.map((child) => (
-        <SpaceJourneys key={child.ids.join('/')} space={child} depth={depth + 1} />
+        <SpaceJourneys key={child.ids.join('/')} space={child} depth={depth + 1} onTree={onTree} />
       ))}
     </article>
   )
