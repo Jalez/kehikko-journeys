@@ -103,13 +103,26 @@ describe('when there is no project', () => {
     }
   })
 
+  /* The temporary directory watched is this case's own, empty one. The machine's is shared with every process on it
+     (other suites the queue runs, the system), so counting its entries before and after failed whenever anything else
+     made or removed one in between, whatever this app did. */
   test('a write is refused with a sentence, and nothing is created anywhere', () => {
-    const before = readdirSync(tmpdir()).length
-    const out = writeJourney(null, journey())
-    expect(out.ok).toBe(false)
-    expect(out.ok === false && out.error).toContain('no project is open')
-    expect(makeDir(null)).toEqual({ dir: null, trouble: null })
-    expect(readdirSync(tmpdir()).length).toBe(before)
+    const own = mkdtempSync(join(tmpdir(), 'journeys-no-project-'))
+    made.push(own)
+    const had = process.env.TMPDIR
+    process.env.TMPDIR = own
+    try {
+      expect(tmpdir()).toBe(own)
+      const out = writeJourney(null, journey())
+      expect(out.ok).toBe(false)
+      expect(out.ok === false && out.error).toContain('no project is open')
+      expect(makeDir(null)).toEqual({ dir: null, trouble: null })
+      expect(readdirSync(own)).toEqual([])
+    } finally {
+      /* Put back what was found: unset stays unset, never a deleted variable that was set. */
+      if (had === undefined) Reflect.deleteProperty(process.env, 'TMPDIR')
+      else process.env.TMPDIR = had
+    }
   })
 })
 
