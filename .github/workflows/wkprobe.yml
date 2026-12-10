@@ -1,0 +1,55 @@
+# The blank-until-scrolled probe in the real engine: a WKWebView in an on-screen window on a macOS runner shows
+# visual/wk/host.html (what Kehikot's page does to a frame: the switch's fade and blur, the veil, 0×0 away) with the
+# Journeys fixture on another origin in it, and captures the window as composited, before and after a real wheel
+# (visual/wk/probe.swift). Results and pictures: the `wk-probe` artifact. A probe, run on its own branch only.
+name: wkprobe
+
+on:
+  push:
+    branches: [wkwebview-probe]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+
+      - name: Install
+        run: bun install --frozen-lockfile
+
+      - name: Build the fixture's page
+        run: bunx vite build --config visual/vite.config.ts
+
+      - name: Build the probe
+        run: swiftc -O visual/wk/probe.swift -o probe -framework AppKit -framework WebKit
+
+      - name: Serve the host page and the module, on two origins
+        run: |
+          nohup python3 -m http.server 8711 --bind 127.0.0.1 --directory visual/wk > host.log 2>&1 &
+          nohup python3 -m http.server 8712 --bind 127.0.0.1 --directory visual/out > module.log 2>&1 &
+          for port in 8711 8712; do
+            for i in $(seq 1 50); do curl -sf "http://127.0.0.1:$port/" > /dev/null && break; sleep 0.2; done
+          done
+
+      - name: Probe
+        run: |
+          sw_vers
+          ./probe http://127.0.0.1:8711/host.html http://127.0.0.1:8712/visual/index.html wk-shots 3
+
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wk-probe
+          path: wk-shots/
+          if-no-files-found: warn
+          retention-days: 14
