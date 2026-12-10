@@ -23,7 +23,7 @@ import {
 } from './src/gates.ts'
 import { workStages } from './work.ts'
 import { askToStart, askedSteps, keepAsked } from './starts.ts'
-import { changesFor, changesOf, changeSaid, closeStep, dropStep, makeEpic, moveOut, putAway, reopenStep, setAside, stopped, takeBack, told, touches, type Lived } from './life.ts'
+import { changesFor, changesOf, changeSaid, closeStep, dropStep, journeyBegun, makeEpic, moveOut, putAway, reopenStep, setAside, stopped, takeBack, told, touches, type Lived } from './life.ts'
 import { answerAsk, asksOf } from './asks.ts'
 import { callCallerTool, isCallerTool, listedFor } from './stepTools.ts'
 import { DRAFT_EVENTS_PATH } from './wire/draft.ts'
@@ -2000,7 +2000,8 @@ const TOOLS: Record<string, { description: string; schema: object; annotations: 
       'a record exists a host answers from the record and not from its file, and an empty one would hide every ' +
       'step already written. Refused, with nothing written, if the journey already exists or if that file does ' +
       'not read as a journey. If no host holds that epic here, pass `title` to make a journey that stands on its ' +
-      'own; no canvas will point at it until an epic with that slug exists.',
+      'own; no canvas will point at it until an epic with that slug exists. The answer names a change: `take_back` with ' +
+      'it removes the journey begun by mistake, while nothing has happened in it.',
     schema: {
       type: 'object',
       properties: {
@@ -2019,7 +2020,12 @@ const TOOLS: Record<string, { description: string; schema: object; annotations: 
       if ('error' in named) return named.error
       const out = createJourney(named.project, str(args.slug, MAX_SLUG), { title: str(args.title, MAX_TITLE) })
       if (!out.ok) return out.error
-      return begun(out, dataFile(named.project, out.journey.slug).path)
+      /* Kept so that a journey begun by mistake — in the wrong space — can be taken back while nothing has happened in it. */
+      const kept = journeyBegun(named.project, out.journey.slug, 'agent')
+      const back = kept
+        ? ` The change is ${kept.view.id}: \`take_back\` with it removes this journey while nothing has happened in it; after that it is the person’s.${kept.unkept}`
+        : ''
+      return begun(out, dataFile(named.project, out.journey.slug).path) + back
     },
   },
 
@@ -2483,10 +2489,10 @@ const TOOLS: Record<string, { description: string; schema: object; annotations: 
 
   take_back: {
     description:
-      'Take back one move of a step, one made epic, or what a step’s conversation did to its step (a link, an unlink, a note, a tick, a ' +
+      'Take back one move of a step, one made epic, a journey an agent began with `create_journey`, or what a step’s conversation did to its step (a link, an unlink, a note, a tick, a ' +
       'follow-up step), by its `change` id (from the answer that made it, or `get_journey`): the step goes back where it was, the epic is a ' +
-      'standalone step again, or the link, note, tick or step is undone. Refused, with nothing changed, once something has ' +
-      'happened to it since.',
+      'standalone step again, the journey begun is removed, or the link, note, tick or step is undone. Refused, with nothing changed, once something has ' +
+      'happened to it since: a journey somebody has written in is the person’s, and no door removes it.',
     schema: {
       type: 'object',
       properties: {
