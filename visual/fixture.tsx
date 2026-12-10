@@ -1,3 +1,4 @@
+import { useEffect, useMemo, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 
 import '../src/index.css'
@@ -112,12 +113,36 @@ const subtree: SubtreeView = { ids: [], name: 'Root', journey: null, children: [
 /* Settings › Kinds, open, with the four kinds this app ships. */
 const kinds = { kinds: shipped.kinds, kept: false, trouble: null, changes: [], own: null }
 
+/*
+ * The page as a host frames it (`blank.mjs`): a frame posts `{ fixture: 'steps', n }` to give the journey n steps (a
+ * switch to a shorter or longer journey) and `{ fixture: 'scroll', top }` to scroll it as a kept view is given back,
+ * and is answered `{ fixture: 'at', ... }` with where the page stands. Nothing posts these to the photographed page.
+ */
+function useSteps(): Step[] {
+  const [n, setN] = useState(steps.length)
+  useEffect(() => {
+    const heard = (event: MessageEvent) => {
+      const said = event.data as { fixture?: string; n?: number; top?: number } | null
+      const box = document.scrollingElement!
+      if (said?.fixture === 'steps' && typeof said.n === 'number') setN(said.n)
+      else if (said?.fixture === 'scroll' && typeof said.top === 'number') box.scrollTop = said.top
+      else if (said?.fixture !== 'where') return
+      setTimeout(() => window.parent.postMessage({ fixture: 'at', top: box.scrollTop, height: box.scrollHeight, client: box.clientHeight }, '*'), 50)
+    }
+    window.addEventListener('message', heard)
+    return () => window.removeEventListener('message', heard)
+  }, [])
+  return useMemo(() => Array.from({ length: n }, (_, i) => steps[i % steps.length]!), [n])
+}
+
 function Fixture() {
+  const shown = useSteps()
+  const now = useMemo(() => ({ ...journey, steps: shown }), [shown])
   return (
-    <ReadingProvider value={{ live, journey, framed: true, unfolded, others, starting: { can: true, busy: null } }}>
+    <ReadingProvider value={{ live, journey: now, framed: true, unfolded, others, starting: { can: true, busy: null } }}>
       <div data-kehikot-page className={PAGE_COLUMN}>
         <Journey
-          journey={journey}
+          journey={now}
           live={live}
           editing={params.get('editing') === '1' ? 0 : -1}
           adding={false}
@@ -129,8 +154,9 @@ function Fixture() {
           reading={false}
           footed={false}
         />
-        <Everything subtree={subtree} />
-        <Settings kinds={kinds} journey={journey} />
+        {/* A short journey is short: the spaces under it and Settings come with a long one. */}
+        {shown.length > 2 && <Everything subtree={subtree} />}
+        {shown.length > 2 && <Settings kinds={kinds} journey={now} />}
       </div>
     </ReadingProvider>
   )
