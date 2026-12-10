@@ -231,7 +231,13 @@ type Created = { id: string; at: string; by: By; kind: 'created'; title: string;
  * `takeBackKinds`, while the table is still as the edit left it.
  */
 export type KindsChanged = { id: string; at: string; by: By; kind: 'kinds'; title: string; said: string; before: unknown; after: string; seen?: boolean }
-export type Change = Moved | Made | Did | Created | KindsChanged
+/**
+ * A journey an agent began with `create_journey` (Jalez/kehikko#734): `after` is the record as it was begun (`stable`).
+ * Taken back — the journey removed — only while it is still exactly that; once anything has happened in it, it is the
+ * person's, and no door removes it.
+ */
+type Begun = { id: string; at: string; by: By; kind: 'begun'; title: string; slug: string; after: string; seen?: boolean }
+export type Change = Moved | Made | Did | Created | KindsChanged | Begun
 
 const DIDS: readonly StepDid[] = ['linked', 'unlinked', 'noted', 'ticked']
 
@@ -268,6 +274,7 @@ function changeIn(value: unknown): Change | null {
   if (typeof one.id !== 'string' || typeof one.at !== 'string' || (one.by !== 'person' && one.by !== 'agent') || typeof one.title !== 'string') return null
   if (one.kind === 'moved' && typeof one.from === 'string' && typeof one.to === 'string' && typeof one.position === 'number') return one as unknown as Moved
   if (one.kind === 'epic' && typeof one.slug === 'string' && typeof one.after === 'string') return one as unknown as Made
+  if (one.kind === 'begun' && typeof one.slug === 'string' && typeof one.after === 'string') return one as unknown as Begun
   if (one.kind === 'step' && DIDS.includes(one.did as StepDid) && typeof one.slug === 'string' && typeof one.step === 'string' && typeof one.value === 'string') return one as unknown as Did
   if (one.kind === 'created' && typeof one.slug === 'string' && typeof one.alone === 'boolean') return one as unknown as Created
   if (one.kind === 'kinds' && typeof one.said === 'string' && typeof one.after === 'string') return one as unknown as KindsChanged
@@ -310,6 +317,7 @@ export function changeSaid(change: Change): string {
   const by = BY_SAID[change.by]
   if (change.kind === 'kinds') return `${by}: ${change.said}`
   if (change.kind === 'epic') return `${by} made “${change.title}” an epic.`
+  if (change.kind === 'begun') return `${by} began the journey of ${change.slug || 'Root'}, “${change.title}”.`
   if (change.kind === 'created') return change.alone ? `${by} made the step “${change.title}”, standing alone.` : `${by} added the step “${change.title}” to ${change.slug}.`
   if (change.kind === 'step') {
     if (change.did === 'linked') return `${by} linked ${change.value} to “${change.title}”.`
@@ -406,6 +414,20 @@ export function moveOut(project: string | null, slug: string, where: Where, to: 
   }
 }
 
+/* ------------------------------------------------------------------ a journey begun */
+
+/**
+ * Keep that a journey was just begun, as it is on disk now, so `take_back` can remove it while nothing has happened in
+ * it (Jalez/kehikko#734: an agent that began one in the wrong space had no way to take it back). The change and why it
+ * could not be kept, in words.
+ */
+export function journeyBegun(project: string | null, slug: string, by: By, now: Date = new Date()): { view: ChangeView; unkept: string } | null {
+  const journey = journeyIn(held(project), slug)
+  if (!journey) return null
+  const change: Begun = { id: newId(), at: now.toISOString(), by, kind: 'begun', title: journey.title, slug, after: stable(journey), ...(by === 'person' ? { seen: true } : {}) }
+  return keepChange(project, change)
+}
+
 /* ------------------------------------------------------------------ make an epic */
 
 /** Make an epic of a standalone step: it stays its first step, and its conversation is told it manages the epic now. */
@@ -454,6 +476,19 @@ export function takeBack(project: string | null, id: string, on: string | null):
     const out = change.kind === 'step' ? undoDid(project, store, change) : undoCreated(project, store, change)
     if (out.ok) forget()
     return out
+  }
+
+  if (change.kind === 'begun') {
+    const journey = journeyIn(store, change.slug)
+    const name = change.slug || 'Root'
+    if (!journey) return fail(`The journey of ${name} is no longer here, so there was nothing to take back.`, 404)
+    if (stable(journey) !== change.after) {
+      return fail(`Something has happened in the journey of ${name} since it was begun, so it stays: it is the person’s now, and only a person removes it. Nothing was taken back.`, 409)
+    }
+    const why = removeJourney(project, change.slug)
+    if (why) return fail(`${why} Nothing was taken back.`)
+    forget()
+    return { ok: true, journey, keeper: { by: 'journeys' }, said: `Took back: the journey of ${name}, “${change.title}”, is gone.`, tell: null, change: null }
   }
 
   if (change.kind === 'epic') {
