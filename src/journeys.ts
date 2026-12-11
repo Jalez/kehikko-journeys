@@ -46,7 +46,6 @@ import { NOT_A_SPACE_YET, planStepIds, startSpaceOfStep } from './part.ts'
 import { treeOf } from './tree.ts'
 import type { Pointing } from '../wire/pointing.ts'
 import { follower, streamFor } from './following.ts'
-import { repainter } from './repaint.ts'
 import type { Shown } from './section.ts'
 import type { KindEdit, WorkKind } from './workKinds.ts'
 import type { Work, WorkJob } from './kinds.ts'
@@ -2721,19 +2720,15 @@ window.addEventListener('hashchange', () => {
  * The host, when there is one
  * ------------------------------------------------------------------ */
 
-/**
- * The repaint after this page is shown (`src/repaint.ts`): after it says it is drawn (the host's
- * cover comes off), when the host shows it again, when the window is shown again, and when the
- * frame is resized (a container unfolded, tiled or resized). Never in place of drawing: the page is
- * whole without it, and a scroll was only ever needed for the pixels.
+/*
+ * Nothing here answers being shown, hidden or resized by touching the scroll or the paint. The page
+ * draws everything it has whatever size it is given and whether or not it can be seen (no windowed
+ * list, no observer, no visible gate), and the browser keeps the scroll inside what is drawn. It
+ * once scrolled itself a pixel and back, and flicked the root's opacity, on timers after every show
+ * (1.21.1); that did not stop the blank and moved the person's view, and is gone. Un-hiding a frame
+ * is the host's, done once for every module where it un-hides it. `test/unscrolled.test.tsx` and
+ * `visual/blank.mjs` hold the page to this.
  */
-const afterShown = repainter()
-if (typeof window !== 'undefined') {
-  window.addEventListener('resize', () => afterShown.soon())
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) afterShown.soon()
-  })
-}
 
 /*
  * The protocol's `hostStore`: the listener, the grace before saying nobody is framing this page,
@@ -2745,10 +2740,6 @@ const host = hostStore(
   ID,
   {
     onHello: () => grow(),
-    /* Back on screen from another kehikko, a fold or a tile: repainted (`src/repaint.ts`). */
-    onVisible: (visible) => {
-      if (visible) afterShown.soon()
-    },
     /* A press on the host's refresh control, or the interval somebody set for
        this container. The same either way; see `refresh`. */
     onRefresh: () => void refresh(),
@@ -2833,8 +2824,6 @@ export async function retry(): Promise<void> {
  */
 export function sayDrawn(): void {
   host.ready()
-  /* The host flips the frame visible after it hears this; WebKit may not paint it (`src/repaint.ts`). */
-  afterShown.soon()
 }
 
 

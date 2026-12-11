@@ -62,3 +62,42 @@ jobs:
           path: visual/shots/
           if-no-files-found: error
           retention-days: 14
+
+  # The page framed as the host frames it, shown, hidden, grown from nothing and switched while scrolled, and
+  # photographed from the host's side without a scroll (visual/blank.mjs), in WebKit (what the desktop app is) and
+  # Chromium, on macOS. Fails when a frame is one flat colour: blank until scrolled. Pictures: `journeys-blank`.
+  blank:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+
+      - name: Install
+        run: bun install --frozen-lockfile
+
+      - name: Build the fixture's page
+        run: bunx vite build --config visual/vite.config.ts
+
+      - name: Install the photographer
+        working-directory: visual
+        run: bun install --frozen-lockfile
+
+      - name: Install WebKit and Chromium
+        working-directory: visual
+        run: ./node_modules/.bin/playwright install webkit chromium
+
+      - name: Photograph, unscrolled
+        run: node visual/blank.mjs webkit chromium
+
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: journeys-blank
+          path: visual/shots/
+          if-no-files-found: error
+          retention-days: 14
