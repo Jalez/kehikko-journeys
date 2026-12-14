@@ -74,7 +74,7 @@ describe('a project that moved', () => {
       }) as never,
     }
     const tool = await call('create_journey', { project: dir, slug: 'first', title: 'First' })
-    expect(JSON.stringify(tool?.body)).toContain('is not a project open in Kehikot')
+    expect(JSON.stringify(tool?.body)).toContain('Kehikot did not answer whether')
     expect(existsSync(join(dir, '.kehikot'))).toBe(false)
   })
 })
