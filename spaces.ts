@@ -3,7 +3,7 @@ import { askHost, projectOnTree } from 'kehikot-module-protocol/serve'
 
 import { ID } from './manifest.ts'
 import { ASK } from './project.ts'
-import { projectOf } from './store.ts'
+import { projectOf } from './root.ts'
 
 /**
  * Where a journey is: the space it is the journey of, at any depth.
