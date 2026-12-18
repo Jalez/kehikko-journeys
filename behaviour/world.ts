@@ -13,6 +13,7 @@ import { footerItems, type FooterState } from '../src/footer.ts'
 import { gatesOf } from '../src/gates.ts'
 import type { JourneyView, SubtreeView } from '../src/kinds.ts'
 import { lifeBadge } from '../src/life.ts'
+import { standAloneSpace } from '../src/part.ts'
 import { doneOf, nextStep, treeOf } from '../src/tree.ts'
 
 /**
@@ -151,30 +152,31 @@ export class JourneysWorld implements GherkinWorld {
 
   /**
    * Stand alone, as `moveOutStep` in `src/journeys.ts` does it: on the tree of spaces the page first asks Kehikot for a
-   * space of the step's own at Root (`spaces.create`, on the person's press), then moves the step into it.
+   * space of the step's own at Root (`spaces.create`, on the person's press, with what `standAloneSpace` says), then
+   * moves the step into it, under the id Kehikot gave it.
    */
   async standAlone(title: string): Promise<void> {
     if (!projectOnTree(this.dir)) return this.pressStep('/api/step/move-out', title, { alone: true })
-    const made = await this.createSpace(title)
+    const made = await this.made(standAloneSpace(title))
     await this.pressStep('/api/step/move-out', title, { alone: true, into: made.join('/') })
   }
 
   /**
-   * `spaces.create` at Root, as the page asks it, and as an agent's edit_space at the kehikko door makes one. Where the
-   * stand-in refuses it as unknown, the space is made here as Kehikot makes one: on the tree, with its folder, and with
-   * an id of Kehikot's own (`-2`, as when the name's spelling is taken), never one the old title slug could guess.
+   * A space at Root an agent has Kehikot make, with the kehikko door's edit_space: the same create, which the stand-in
+   * answers as `spaces.create` (the id Kehikot's own; a summary, as every new space has one).
    */
-  async createSpace(name: string): Promise<string[]> {
-    try {
-      const said = spacesCreateResult.parse(await this.host.request('spaces.create', { space: [], name }))
-      if (said.outcome !== 'changed' || !said.space) throw new Error(`Kehikot declined: ${said.why}`)
-      return said.space
-    } catch (error) {
-      /* Until fakeKehikot answers spaces.create (the protocol's testing/kehikot.ts), this stands in for it. */
-      if ((error as { refusal?: { reason?: string } }).refusal?.reason !== 'unknown-method') throw error
-      this.addSpace([], name, `${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}-2`)
-      return this.path(name)
-    }
+  createSpace(name: string): Promise<string[]> {
+    return this.made({ space: [], name, summary: `Where ${name} stands on its own` })
+  }
+
+  /** The stand-in Kehikot's `spaces.create`: the path of the space it made, or why it would not. */
+  private async made(asked: { space: string[]; name: string; summary: string }): Promise<string[]> {
+    const said = spacesCreateResult.parse(await this.host.request('spaces.create', asked))
+    if (said.outcome !== 'changed' || !said.space) throw new Error(`Kehikot declined: ${said.why}`)
+    /* Its folder, as Kehikot makes it with the space. */
+    this.spaces.add(said.space.join('/'))
+    mkdirSync(join(this.dir, KEHIKOT_DIR, ...said.space.flatMap((id) => ['spaces', id])), { recursive: true })
+    return said.space
   }
 
   /** A press on the open journey, about one of its steps. */
