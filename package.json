@@ -11,7 +11,7 @@
     "register": "bun run register.ts",
     "test": "bun test",
     "typecheck": "tsc --noEmit",
-    "check:rows": "kehikot-check-rows",
+    "check:rows": "bun run dev/rows.ts --check && kehikot-check-rows",
     "rows": "bun run dev/rows.ts"
   },
   "dependencies": {
@@ -21,14 +21,12 @@
     "lucide-react": "^1.33.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
-    "kehikot-module-protocol": "git+https://github.com/Jalez/kehikko-protocol.git#v2.183.0",
+    "kehikot-module-protocol": "git+https://github.com/Jalez/kehikko-protocol.git#v2.202.0",
     "tailwind-merge": "^3.6.0",
     "zod": "^3.23.8"
   },
   "devDependencies": {
-    "@happy-dom/global-registrator": "^20.11.6",
     "@tailwindcss/vite": "^4.3.3",
-    "@testing-library/react": "^16.3.2",
     "@types/bun": "latest",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.5",

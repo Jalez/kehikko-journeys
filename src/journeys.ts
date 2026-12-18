@@ -2726,8 +2726,8 @@ window.addEventListener('hashchange', () => {
  * list, no observer, no visible gate), and the browser keeps the scroll inside what is drawn. It
  * once scrolled itself a pixel and back, and flicked the root's opacity, on timers after every show
  * (1.21.1); that did not stop the blank and moved the person's view, and is gone. Un-hiding a frame
- * is the host's, done once for every module where it un-hides it. `test/unscrolled.test.tsx` and
- * `visual/blank.mjs` hold the page to this.
+ * is the host's, done once for every module where it un-hides it. `visual/blank.mjs` holds the
+ * page to this.
  */
 
 /*
