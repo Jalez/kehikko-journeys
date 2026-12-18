@@ -1,4 +1,4 @@
-import { PART_ID, spaceOfKey } from 'kehikot-module-protocol'
+import { LIMITS, PART_ID, spaceOfKey, summaryWords } from 'kehikot-module-protocol'
 
 /**
  * The part a step says it is in, or null: anything that is not a part id is no
@@ -41,3 +41,13 @@ export function startSpaceOfStep(key: string, step: unknown): string[] | null {
 
 /** What Start says when the step is in no part: the same words at every depth. */
 export const NOT_A_SPACE_YET = 'This step is not a space yet, so there is nowhere to start it: give it a part of its own (a sub-space), then Start.'
+
+/**
+ * What the page asks Kehikot for when a step stands alone on the tree of spaces (`spaces.create` at Root): a space named
+ * as the step is, one line no longer than a host takes, and summed up by the same words, cut to what a summary holds
+ * (`LIMITS.SPACE_SUMMARY_WORDS`). A host declines a create without a summary (protocol 2.159.0).
+ */
+export function standAloneSpace(title: string): { space: string[]; name: string; summary: string } {
+  const name = title.replace(/\s+/g, ' ').trim().slice(0, LIMITS.TITLE)
+  return { space: [], name, summary: summaryWords(name).slice(0, LIMITS.SPACE_SUMMARY_WORDS).join(' ').slice(0, LIMITS.SPACE_SUMMARY) }
+}

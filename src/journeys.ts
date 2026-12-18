@@ -42,7 +42,7 @@ import { bounded, firstShown, samePick, togglePick } from './refs.ts'
 import { get, post, standIn, standingIn as projectStanding } from './store/api.ts'
 import type { ChangeView } from './life.ts'
 import { askItems } from './asks.ts'
-import { NOT_A_SPACE_YET, planStepIds, startSpaceOfStep } from './part.ts'
+import { NOT_A_SPACE_YET, planStepIds, standAloneSpace, startSpaceOfStep } from './part.ts'
 import { treeOf } from './tree.ts'
 import type { Pointing } from '../wire/pointing.ts'
 import { follower, streamFor } from './following.ts'
@@ -1334,7 +1334,7 @@ export function moveOutStep(index: number, to: { slug: string } | { alone: true 
     if (!state.onTree) return living('/api/step/move-out', index, { alone: true })
     const step = state.journey?.steps[index]
     if (!step) return false
-    const made = await askSpace(asName(step.title))
+    const made = await askSpace(step.title)
     if ('why' in made) {
       say(`The step was not moved: ${made.why}`)
       return false
@@ -1343,11 +1343,11 @@ export function moveOutStep(index: number, to: { slug: string } | { alone: true 
   })
 }
 
-/** Ask the host for a space at Root (`spaces.create`): its path, or why there is none. Never throws. */
-async function askSpace(name: string): Promise<{ space: string[] } | { why: string }> {
+/** Ask the host for a space at Root (`spaces.create`) for a step standing alone: its path, or why there is none. Never throws. */
+async function askSpace(title: string): Promise<{ space: string[] } | { why: string }> {
   if (!greeted()) return { why: 'a step stands alone in a space of its own, and only Kehikot makes one; this page is not framed by it.' }
   try {
-    const read = spacesCreateResult.safeParse(await host.request(CREATE_SPACE, { space: [], name }))
+    const read = spacesCreateResult.safeParse(await host.request(CREATE_SPACE, standAloneSpace(title)))
     if (!read.success) return { why: `Kehikot answered ${CREATE_SPACE} with something that is not an answer to it.` }
     if (read.data.outcome !== 'changed' || !read.data.space) return { why: read.data.why || 'Kehikot did not make a space for it, and did not say why.' }
     return { space: read.data.space }
