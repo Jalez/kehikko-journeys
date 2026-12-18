@@ -25,7 +25,9 @@ export const givenSteps = defineSteps<JourneysWorld>((define) => {
   })
   define('the project keeps its journeys the flat way, from before the tree of spaces', (w) => w.flat())
   /* An agent makes a space with the kehikko door's edit_space: Kehikot's own door, not Journeys'. */
-  define('Kehikot made the space {string} at Root for the agent', (w, name) => w.addSpace([], String(name)))
+  define('Kehikot made the space {string} at Root for the agent', async (w, name) => {
+    await w.createSpace(String(name))
+  })
   define('no agent module is on the kehikko', (w) => {
     w.host.agent = false
   })

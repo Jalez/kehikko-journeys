@@ -70,10 +70,14 @@ export class JourneysWorld implements GherkinWorld {
     rmSync(join(this.dir, KEHIKOT_DIR, 'modules', 'host', 'space.json'))
   }
 
-  /** A sub-space, as Kehikot makes one: on its tree and with its folder in the project. */
-  addSpace(parent: readonly string[], name: string): void {
-    this.host.add([...parent], name)
-    const path = [...parent, this.host.pathOf(name).at(-1)!]
+  /**
+   * A sub-space, as Kehikot makes one: on its tree and with its folder in the project. `id`: the id Kehikot gave it,
+   * where that is not the stand-in's spelling of the name.
+   */
+  addSpace(parent: readonly string[], name: string, id?: string): void {
+    const added = this.host.add([...parent], name)
+    if (id) this.host.node(added)!.id = id
+    const path = [...parent, id ?? added.at(-1)!]
     this.spaces.add(path.join('/'))
     mkdirSync(join(this.dir, KEHIKOT_DIR, ...path.flatMap((id) => ['spaces', id])), { recursive: true })
   }
@@ -156,8 +160,9 @@ export class JourneysWorld implements GherkinWorld {
   }
 
   /**
-   * `spaces.create` at Root, as the page asks it. The stand-in Kehikot does not answer that method, so where it refuses
-   * it as unknown the space is made here as Kehikot makes one: on the tree, with its folder.
+   * `spaces.create` at Root, as the page asks it, and as an agent's edit_space at the kehikko door makes one. Where the
+   * stand-in refuses it as unknown, the space is made here as Kehikot makes one: on the tree, with its folder, and with
+   * an id of Kehikot's own (`-2`, as when the name's spelling is taken), never one the old title slug could guess.
    */
   async createSpace(name: string): Promise<string[]> {
     try {
@@ -165,8 +170,9 @@ export class JourneysWorld implements GherkinWorld {
       if (said.outcome !== 'changed' || !said.space) throw new Error(`Kehikot declined: ${said.why}`)
       return said.space
     } catch (error) {
+      /* Until fakeKehikot answers spaces.create (the protocol's testing/kehikot.ts), this stands in for it. */
       if ((error as { refusal?: { reason?: string } }).refusal?.reason !== 'unknown-method') throw error
-      this.addSpace([], name)
+      this.addSpace([], name, `${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}-2`)
       return this.path(name)
     }
   }

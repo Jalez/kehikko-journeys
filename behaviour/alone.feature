@@ -32,8 +32,7 @@ Feature: A step that stands alone
     And the person takes back the move
     And the person opens the journey of "Checkout"
     Then the page lists "1. A shopper fills the cart · gh#1; 2. A refund is paid · gh#5"
-    When the person opens the journey of "A refund is paid"
-    Then the page is told “this project does not hold a journey called "a-refund-is-paid"”
+    And the space "A refund is paid" has no journey
 
   @UC-JOURNEYS-22
   Scenario: An agent is told to have the space made first, then lets the step stand alone in it
@@ -43,7 +42,7 @@ Feature: A step that stands alone
     And the agent reads "Nothing was moved."
     Given Kehikot made the space "A refund is paid" at Root for the agent
     When the agent lets "Refund" stand alone in "A refund is paid"
-    Then the agent reads "to stand alone, as a-refund-is-paid"
+    Then the agent reads "to stand alone, as a-refund-is-paid-2"
     When the agent makes an epic of "A refund is paid"
     And the person opens the journey of "A refund is paid"
     Then it does not stand alone
