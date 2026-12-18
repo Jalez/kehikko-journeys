@@ -2469,7 +2469,8 @@ const TOOLS: Record<string, { description: string; schema: object; annotations: 
   move_step_out: {
     description:
       'Move one step out of its journey: to the end of another journey (`to`, its slug), or to stand alone (`alone: true`), as a ' +
-      'journey of its own holding that one step. It keeps its words, refs, notes, Done when and marks; what it was under or ' +
+      'journey of its own holding that one step. On the tree of spaces it stands alone in a space of its own at Root, which only ' +
+      'Kehikot makes: make it first with the kehikko door’s edit_space, then pass its path as `into`. It keeps its words, refs, notes, Done when and marks; what it was under or ' +
       'after, its gates and its phase stay behind. Where the host keeps an epic’s parts, the part stays listed where it was ' +
       'and the step lands in no part (the answer says so; parts are edited at the host’s door). The person sees the move ' +
       'with Take back; the answer names the change, which `take_back` takes back while nothing has happened to the step since.',
@@ -2482,6 +2483,11 @@ const TOOLS: Record<string, { description: string; schema: object; annotations: 
         position: { type: 'integer', description: 'The step’s 1-based position, instead of `step`' },
         to: { type: 'string', description: 'The slug of the journey it moves to' },
         alone: { type: 'boolean', description: 'true: it stands alone, in no epic, instead of `to`' },
+        into: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'With `alone`, on the tree of spaces: the path of ids of the space it stands alone in, one with no journey yet, made with the kehikko door’s edit_space',
+        },
       },
       required: ['project', 'slug'],
     },
@@ -2489,7 +2495,7 @@ const TOOLS: Record<string, { description: string; schema: object; annotations: 
     run(args) {
       const at = lifeArgs(args)
       if ('error' in at) return at.error
-      const out = moveOut(at.project, at.slug, at.where, args.alone === true ? { alone: true } : { slug: str(args.to, MAX_SLUG) }, 'agent')
+      const out = moveOut(at.project, at.slug, at.where, args.alone === true ? { alone: true, into: intoKey(args.into) } : { slug: str(args.to, MAX_SLUG) }, 'agent')
       return out.ok ? `${out.said}${out.change ? ` The change is ${out.change.id}.` : ''}` : out.error
     },
   },
@@ -3303,6 +3309,12 @@ function pageRefused(body: Record<string, unknown>, ticket: string | null): Repl
   return null
 }
 
+/** The space a step stands alone in (`into`), as a key: a path of ids, or one already joined with `/`; undefined when none was named. */
+function intoKey(value: unknown): string | undefined {
+  if (Array.isArray(value)) return value.every((id) => typeof id === 'string') ? value.join('/') : '\u0000'
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined
+}
+
 /** The page's presses on a step's life (`life.ts`): asynchronous, because some tell the step's conversation through the host. */
 const LIFE_ROUTES = ['/api/step/close', '/api/step/reopen', '/api/step/aside', '/api/step/move-out', '/api/step/drop', '/api/journey/epic', '/api/change/take-back', '/api/change/put-away', '/api/ask/close', '/api/ask/not-yet']
 
@@ -3322,7 +3334,7 @@ async function lifeRoute(method: string, path: string, body: Record<string, unkn
     path === '/api/step/close' ? closeStep(project, slug, where, body.says, 'person')
     : path === '/api/step/reopen' ? reopenStep(project, slug, where, 'person')
     : path === '/api/step/aside' ? setAside(project, slug, where, body.aside !== false)
-    : path === '/api/step/move-out' ? moveOut(project, slug, where, body.alone === true ? { alone: true } : { slug: str(body.to, MAX_SLUG) }, 'person')
+    : path === '/api/step/move-out' ? moveOut(project, slug, where, body.alone === true ? { alone: true, into: intoKey(body.into) } : { slug: str(body.to, MAX_SLUG) }, 'person')
     : path === '/api/step/drop' ? dropStep(project, slug, where, body.says, 'person')
     : path === '/api/journey/epic' ? makeEpic(project, slug, 'person')
     : path === '/api/ask/close' || path === '/api/ask/not-yet' ? answerAsk(project, str(body.ask, 40), path === '/api/ask/close' ? 'close' : 'not-yet')

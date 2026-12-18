@@ -22,11 +22,11 @@ import {
   type TrackerReading,
 } from 'kehikot-module-protocol'
 import { HostRefused, held as heldStore, hostStore, probeServer, type Draft, type HostStanding, type Where } from 'kehikot-module-protocol/client'
-import { CONTENT_STEP_STATUS, scopeOf, spaceIdsOf, spaceKeyOf, stepsStatusResult, type StepStatus } from 'kehikot-module-protocol'
+import { CONTENT_STEP_STATUS, scopeOf, spaceIdsOf, spaceKeyOf, spacesCreateResult, stepsStatusResult, type StepStatus } from 'kehikot-module-protocol'
 import { HIDE_GROUP, countFacets, hiddenIn, offer, type Facet } from 'kehikot-module-protocol/facets'
 
 import { ID } from '../manifest.ts'
-import { GET_EPIC, GET_TRACKER, PARTS_REF, REFRESH_TRACKER, CALL_SERVICE, REPORT_CHANGE, SET_PARTS, STEPS_STATUS } from '../wire/methods.ts'
+import { CREATE_SPACE, GET_EPIC, GET_TRACKER, PARTS_REF, REFRESH_TRACKER, CALL_SERVICE, REPORT_CHANGE, SET_PARTS, STEPS_STATUS } from '../wire/methods.ts'
 import type { Brief, JourneyView, Live, SubtreeView, Target } from './kinds.ts'
 import { cardsUnder, facetsOfRef, heldOver, readingOf, refsOf, unreadLinks, type Around } from './live/lookup.ts'
 import { shownSteps, stepInFocus } from './focus.ts'
@@ -1323,9 +1323,38 @@ export function setAsideStep(index: number, aside: boolean): Promise<boolean> {
   return whileWriting(() => living('/api/step/aside', index, { aside }))
 }
 
-/** Move a step out of this journey: to another (`to`), or to stand alone. */
+/**
+ * Move a step out of this journey: to another (`to`), or to stand alone. On the tree of spaces a step stands alone in a
+ * space of its own at Root, named as the step is: the host is asked to make it first, on this press, and the step is
+ * moved into it. A host that will not make it leaves the step where it is, with the host's reason on the line.
+ */
 export function moveOutStep(index: number, to: { slug: string } | { alone: true }): Promise<boolean> {
-  return whileWriting(() => living('/api/step/move-out', index, 'alone' in to ? { alone: true } : { to: to.slug }))
+  return whileWriting(async () => {
+    if (!('alone' in to)) return living('/api/step/move-out', index, { to: to.slug })
+    if (!state.onTree) return living('/api/step/move-out', index, { alone: true })
+    const step = state.journey?.steps[index]
+    if (!step) return false
+    const made = await askSpace(asName(step.title))
+    if ('why' in made) {
+      say(`The step was not moved: ${made.why}`)
+      return false
+    }
+    return living('/api/step/move-out', index, { alone: true, into: made.space })
+  })
+}
+
+/** Ask the host for a space at Root (`spaces.create`): its path, or why there is none. Never throws. */
+async function askSpace(name: string): Promise<{ space: string[] } | { why: string }> {
+  if (!greeted()) return { why: 'a step stands alone in a space of its own, and only Kehikot makes one; this page is not framed by it.' }
+  try {
+    const read = spacesCreateResult.safeParse(await host.request(CREATE_SPACE, { space: [], name }))
+    if (!read.success) return { why: `Kehikot answered ${CREATE_SPACE} with something that is not an answer to it.` }
+    if (read.data.outcome !== 'changed' || !read.data.space) return { why: read.data.why || 'Kehikot did not make a space for it, and did not say why.' }
+    return { space: read.data.space }
+  } catch (error) {
+    if (error instanceof HostRefused && error.refusal.reason === 'unknown-method') return { why: 'this Kehikot is older than spaces it makes on a module’s press: update Kehikot.' }
+    return { why: error instanceof HostRefused ? error.refusal.error : (error as Error).message }
+  }
 }
 
 /**

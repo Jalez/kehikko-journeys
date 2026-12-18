@@ -3,7 +3,7 @@ import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path'
 
 import { AGENT_TASKS, LIMITS, callDeclined, callUnavailable, closedSaid, messageSendResult, serviceCalled, slugFrom, type MessagePlace, type ServicesCallResult } from 'kehikot-module-protocol'
-import { askHost } from 'kehikot-module-protocol/serve'
+import { askHost, projectOnTree } from 'kehikot-module-protocol/serve'
 
 import { listedBy, type Keeper } from './keeper.ts'
 import { ID } from './manifest.ts'
@@ -354,13 +354,30 @@ export function aloneSlug(project: string | null, store: Held, title: string): s
   return slug
 }
 
+/** What an agent is told when it lets a step stand alone on the tree of spaces without naming the space for it. */
+const ALONE_ON_TREE =
+  'On the tree of spaces a step stands alone in a space of its own, at Root, and only Kehikot makes a space: make one for '
+  + 'it first (the kehikko door’s edit_space), then pass its path as `into`. The person’s Stand alone on the page does both.'
+
+/** Where a step stands alone: the key of the space Kehikot made for it on the tree, or a slug of its own in a flat project. */
+function aloneAt(project: string | null, store: Held, from: string, title: string, into: string | undefined): { slug: string } | { error: string } {
+  if (!projectOnTree(project)) return { slug: aloneSlug(project, store, title) }
+  if (into === undefined || into === '') return { error: ALONE_ON_TREE }
+  if (!isJourneyKey(into)) return { error: '`into` is a path of space ids, such as ["refunds"].' }
+  if (into === from) return { error: `The step is in ${from} already.` }
+  if (journeyIn(store, into)) return { error: `The space ${into} has a journey already: move the step to the end of it with \`to\`, or have a space made for it alone.` }
+  return { slug: into }
+}
+
 /**
- * Move a step out of its journey: to the end of another (`to.slug`), or to stand alone (`to.alone`). It
+ * Move a step out of its journey: to the end of another (`to.slug`), or to stand alone (`to.alone`). On the
+ * tree of spaces a journey is a space's, so a step stands alone in a space of its own that Kehikot made for it
+ * (`to.into`, its key: one with no journey yet); in a project kept the flat way, under a slug made from its title. It
  * keeps its words, refs, notes, outcomes and the person's marks; what only meant something where it
  * was — what it was under or after, the gates of that journey, its phase — stays behind. Its part goes
  * with it where this app keeps the lists; where the host keeps the list it lands in no part.
  */
-export function moveOut(project: string | null, slug: string, where: Where, to: { slug?: string; alone?: boolean }, by: By, now: Date = new Date()): Lived {
+export function moveOut(project: string | null, slug: string, where: Where, to: { slug?: string; alone?: boolean; into?: string }, by: By, now: Date = new Date()): Lived {
   const open = opened(project, slug)
   if (!open.ok) return open
   const found = stepAt(open.journey, where)
@@ -372,7 +389,9 @@ export function moveOut(project: string | null, slug: string, where: Where, to: 
   let target: Journey
   let made = false
   if (to.alone) {
-    const made_ = journeySchema.safeParse({ slug: aloneSlug(project, open.store, step.title), title: step.title, alone: true, steps: [] })
+    const at = aloneAt(project, open.store, slug, step.title, to.into)
+    if ('error' in at) return fail(`${at.error} Nothing was moved.`)
+    const made_ = journeySchema.safeParse({ slug: at.slug, title: step.title, alone: true, steps: [] })
     if (!made_.success) return fail('A journey of its own could not be made for that step. Nothing was moved.')
     target = made_.data
     made = true
