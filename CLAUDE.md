@@ -12,8 +12,8 @@
   protocol's stand-in Kehikot (`fakeKehikot`, `kehikot-module-protocol/testing`), held to Journeys' manifest.
   Steps say what the person or the agent can tell, never layout.
 - What only a picture shows (sizes, the frame never blank, nothing wider than the container) is the visual shots'
-  (`visual/`, `.github/workflows/visual.yml`). There is no `test/` folder. `bun run check:rows` holds
-  `kehikot.rows.json` to what the page declares; `health.json` is the code-health record, which only goes down.
+  (`visual/`, `.github/workflows/visual.yml`). There is no `test/` folder. `bun run check:rows` (CI's `rows`
+  job) holds `kehikot.rows.json` to what the page declares; `health.json` is the code-health record, which only goes down.
 
 ## Releasing
 
