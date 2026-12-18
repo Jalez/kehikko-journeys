@@ -231,8 +231,3 @@ export async function proposeFields(query: URLSearchParams, args: Record<string,
   const said = `Proposed ${given.join(', ')} for the draft. The person sees each beside its field, edits it freely and can take it back; nothing exists until they press Start.${skipped.length ? ` These could not be read and were left out: ${skipped.join(', ')}.` : ''}`
   return { content: [{ type: 'text', text: said }], structuredContent: { draft: mine.draft.id, changes } }
 }
-
-/** For a test: forget every draft. */
-export function forgetDrafts(): void {
-  drafts.clear()
-}

@@ -175,8 +175,3 @@ export function backfillOnce(projectPath: string | null | undefined, records: ()
   backfilled.add(projectPath)
   backfill(projectPath, records())
 }
-
-/** For the tests: forget which projects were backfilled. */
-export function resetBackfilled(): void {
-  backfilled.clear()
-}

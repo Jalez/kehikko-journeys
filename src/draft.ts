@@ -223,8 +223,3 @@ export async function closeDraft(call: (body: { service: string; op: string; bod
   await post('/api/draft/discard', { id: open.id }).catch(() => null)
   if (open.preparing !== 'no') await call({ service: AGENT_TASKS, op: 'stop', body: { forDraft: open.id } }).catch(() => null)
 }
-
-/** For a test: back to nothing open. */
-export function resetDraft(): void {
-  state = { open: null, closed: '' }
-}

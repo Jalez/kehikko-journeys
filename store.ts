@@ -934,7 +934,7 @@ export type Written =
  *
  * A save of an unchanged journey therefore changes nothing in the file: not a
  * value, and for a file this app wrote, not a byte. A record that was missing
- * a default gains it, at the end. `test/round-trip.test.ts` holds it to that.
+ * a default gains it, at the end.
  *
  * The result is checked once more before it is written. It cannot fail — the
  * document parsed a moment ago and the record has just parsed — and a write

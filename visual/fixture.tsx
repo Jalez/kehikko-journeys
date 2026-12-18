@@ -10,7 +10,7 @@ import { Everything } from '../src/view/everything.tsx'
 import { Settings } from '../src/view/kindsPanel.tsx'
 import { ReadingProvider } from '../src/view/reading.tsx'
 import seed from '../seed/sections-one-tree.json'
-import { closedBy, reading, row } from '../test/reading.ts'
+import { closedBy, reading, row } from './reading.ts'
 
 /*
  * The page `shoot.mjs` photographs: the real `Journey` (title, steps, their cards, gates), the journeys of the spaces
