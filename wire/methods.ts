@@ -119,6 +119,13 @@ export const REPORT_CHANGE = required('saying this app’s own material changed'
 export const SET_PARTS = required('asking a host to edit an epic’s list of parts', ['parts.set'])
 
 /**
+ * A new space at Root (protocol 2.144.0), asked on the person's press of Stand alone: on the tree of spaces a journey is
+ * a space's, so a step that stands alone needs a space of its own, and only the host makes one. Filed under `parts:set`,
+ * which this app declares already.
+ */
+export const CREATE_SPACE = required('asking a host to make a space for a step that stands alone', ['spaces.create'])
+
+/**
  * Ask the host to call another module's service for this one (protocol 2.116.0): here, to have an agent
  * started on a step. From a person's press and from nothing else, and the host asks the person before
  * anything is sent. A host from before that does not answer it, and its greeting says so.

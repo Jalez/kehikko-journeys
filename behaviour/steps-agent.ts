@@ -73,6 +73,9 @@ export const agentLifeSteps = defineSteps<JourneysWorld>((define) => {
   })
   define('the agent takes back the move', (w) => w.call('take_back', { change: lastMove }))
   define('the agent lets step {int} stand alone', (w, position) => w.call('move_step_out', { position, alone: true }))
+  define('the agent lets {string} stand alone', (w, part) => w.call('move_step_out', { ...step(w, part), alone: true }))
+  define('the agent lets {string} stand alone in {string}', (w, part, space) => w.call('move_step_out', { ...step(w, part), alone: true, into: w.path(String(space)) }))
+  define('the agent makes an epic of {string}', (w, space) => w.call('make_epic', { space: w.path(String(space)) }))
   define('the agent makes an epic of the step that stands alone', async (w) => w.call('make_epic', { slug: await w.alone() }))
 
   define('the agent starts {string}', (w, part) => w.call('start_step', step(w, part)))

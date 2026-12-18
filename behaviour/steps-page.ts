@@ -114,7 +114,14 @@ export const writingSteps = defineSteps<JourneysWorld>((define) => {
   define('the person drops {string} with {string}', (w, title, says) => w.pressStep('/api/step/drop', String(title), { says }))
 
   define('the person moves {string} to the journey of {string}', (w, title, space) => w.pressStep('/api/step/move-out', String(title), { to: w.key(String(space)) }))
-  define('the person lets {string} stand alone', (w, title) => w.pressStep('/api/step/move-out', String(title), { alone: true }))
+  define('the person lets {string} stand alone', (w, title) => w.standAlone(String(title)))
+  define('Kehikot made the space {string} at Root', (w, name) => {
+    if (!w.host.tree.some((one) => one.name === name)) throw new Error(`Root holds ${w.host.tree.map((one) => one.name).join(', ')}`)
+  })
+  define('the space {string} has no journey', async (w, name) => {
+    await w.read(String(name))
+    if (!w.open?.error.startsWith('this project does not hold a journey called')) throw new Error(`the page opened ${w.open?.journey?.slug ?? w.open?.error}`)
+  })
   define('the person takes back the move', (w) => takeBack(w))
   define('the person takes back making it an epic', (w) => takeBack(w))
   define('the person opens the step that stands alone', async (w) => w.readKey(await w.alone()))
