@@ -1135,6 +1135,10 @@ function setGate(project: string | null, slug: string, asked: GateGiven, now: Da
   const { id } = gate
   /* What else a stored gate carries — a newer writer's field — stays on it. */
   const extra = at >= 0 ? Object.fromEntries(Object.entries(raw[at]!).filter(([key]) => !GATE_KEYS.includes(key))) : {}
+  if (gate.state !== 'done' || gate.kind !== 'decision' || gate.title !== before?.title) {
+    delete extra.answer
+    delete extra.answeredStep
+  }
   const kept = stored({ ...gate, ...extra })
   const list = at >= 0 ? raw.map((one, i) => (i === at ? kept : one)) : [...raw, kept]
   const steps = blockedSteps ? stepsHeldBy(journey, id, blockedSteps) : journey.steps

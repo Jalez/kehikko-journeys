@@ -1,3 +1,7 @@
+import { expect } from 'bun:test'
+import { briefDoor } from '../briefDoor.ts'
+import { DECISION_PATH } from '../decision.ts'
+import { gatesOf } from '../src/gates.ts'
 import { skillPath } from 'kehikot-module-protocol'
 import { defineSteps } from 'kehikot-module-protocol/testing/gherkin'
 
@@ -31,6 +35,16 @@ const changeIn = (text: string): string => {
   return found[1]!
 }
 
+const inboxReply = (body: Record<string, unknown>) => {
+  expect(MANIFEST.services?.['steps.decision']).toEqual({ answer: DECISION_PATH })
+  const url = new URL(DECISION_PATH, 'http://localhost')
+  return async (patch: Record<string, unknown>, trusted = true) => {
+    const door = trusted ? briefDoor({ vouch: async () => ({ ok: true }) }) : briefDoor()
+    const request = new Request(url, { method: 'POST', body: JSON.stringify({ ...body, ...patch }) })
+    return (await door(request, { url, asker: 'program', ticket: null, secret: true, session: true }))?.status
+  }
+}
+
 let lastMove = ''
 
 export const agentWriteSteps = defineSteps<JourneysWorld>((define) => {
@@ -53,6 +67,31 @@ export const agentWriteSteps = defineSteps<JourneysWorld>((define) => {
   define('the agent puts {string} in the phase {string} in {string}', (w, part, phase, space) =>
     w.write('patch_step', String(space), { ...step(w, part), phase: String(phase).toLowerCase().replace(/\W+/g, '-') }),
   )
+  define('Inbox answers {string} with {string} for {string} in {string} and retries', async (w, question, answer, part, space) => {
+    const gate = await gateId(w, String(space), String(question))
+    const body = { project: w.dir, space: w.path(String(space)), step: w.id(String(part)), gate, question, answer }
+    const send = inboxReply(body)
+    expect(await send({ space: body.space.slice(0, -1) })).toBe(409)
+    expect(await send({}, false)).toBe(403)
+    expect(await send({ question: 'An earlier question' })).toBe(409)
+    expect(await send({ step: w.id('Receipt') })).toBe(409)
+    expect(await send({ space: [] })).toBe(409)
+    expect(await send({ answer: ' ' })).toBe(400)
+    expect(await send({})).toBe(200)
+    expect(await send({})).toBe(200)
+    expect(await send({ answer: 'Changed' })).toBe(409)
+  })
+  define('the decision {string} for {string} in {string} requires {string} and Inbox tries to answer', async (w, question, part, space, ref) => {
+    const gate = await gateId(w, String(space), String(question))
+    await w.write('set_gate', String(space), { gate, ref })
+    const send = inboxReply({ project: w.dir, space: w.path(String(space)), step: w.id(String(part)), gate, question })
+    expect(await send({ answer: 'Yes' })).toBe(409)
+  })
+  define('the decision {string} keeps {string} for {string}', (w, question, answer, part) => {
+    const gate = gatesOf(w.journey()).find(one => one.title === question)
+    expect(gate?.answer).toBe(String(answer))
+    expect(gate?.answeredStep).toBe(w.id(String(part)))
+  })
   define('the agent adds the decision gate {string} for {string}, holding {string} in {string}', (w, title, owner, part, space) =>
     w.write('set_gate', String(space), { kind: 'decision', title, owner, blocks: [w.id(String(part))] }),
   )

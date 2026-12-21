@@ -98,6 +98,7 @@ export function GateLine({ gate, holds, via }: { gate: Gate; holds?: readonly st
           {gate.state === 'done' ? 'reopen' : 'mark done'}
         </Button>
       )}
+      {gate.answer && <span className="basis-full whitespace-pre-wrap [overflow-wrap:anywhere]">Answer: {gate.answer}</span>}
       {gate.note && <span className="basis-full text-muted-foreground [overflow-wrap:anywhere]">{gate.note}</span>}
     </li>
   )
