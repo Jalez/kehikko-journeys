@@ -1,26 +1,18 @@
-import { randomBytes } from 'node:crypto'
-import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-
-import { AGENT_TASKS, LIMITS, callDeclined, callUnavailable, closedSaid, messageSendResult, serviceCalled, slugFrom, type MessagePlace, type ServicesCallResult } from 'kehikot-module-protocol'
-import { askHost, projectOnTree } from 'kehikot-module-protocol/serve'
+import { slugFrom, type MessagePlace } from 'kehikot-module-protocol'
+import { projectOnTree } from 'kehikot-module-protocol/serve'
+import { changesOf, keepChange, keepChanges, newId, stable, type By, type Begun, type Created, type Did, type Made, type Moved } from './changes.ts'
+import type { Tell } from './notifications.ts'
 
 import { listedBy, type Keeper } from './keeper.ts'
-import { ID } from './manifest.ts'
 import { notAStep, stepOfPart, withoutStep } from './parts.ts'
-import { LOCAL_FOLDER, localDir } from './starts.ts'
 import {
   NOWHERE,
-  escapes,
   held,
   hostEpic,
   isSlug,
   journeyIn,
   journeySchema,
-  folderOf,
-  makeDir,
   planOf,
-  projectOf,
   removeJourney,
   writeJourney,
   type Held,
@@ -28,9 +20,12 @@ import {
   type Step,
 } from './store.ts'
 import { idsOfKey, isJourneyKey } from './spaces.ts'
-import { BY_SAID, MOVED_FROM_MOST, asideOf, isAlone, lineIn, markOf, movedFromOf, type ChangeView } from './src/life.ts'
+import { MOVED_FROM_MOST, asideOf, isAlone, lineIn, markOf, movedFromOf, type ChangeView } from './src/life.ts'
 import { planStepIds, stepPart } from './src/part.ts'
 import { changeOutcome, outcomesOf } from './src/doneWhen.ts'
+
+export { CHANGES_FILE, CHANGES_KEPT, touches, stable, changesOf, changeSaid, changesFor, keepChange, newId, type By, type Change, type KindsChanged, type StepDid } from './changes.ts'
+export * from './notifications.ts'
 
 /**
  * A step's life, written (`src/life.ts` has the words and the reading): close with a line and reopen,
@@ -58,13 +53,6 @@ import { changeOutcome, outcomesOf } from './src/doneWhen.ts'
  */
 
 export type Where = { position?: number; id?: string }
-export type By = 'person' | 'agent'
-
-/** What a step's conversation is to be told, and where it may be. */
-export interface Tell {
-  places: MessagePlace[]
-  body: string
-}
 
 export type Lived =
   | { ok: false; error: string; status?: number }
@@ -210,139 +198,6 @@ export function dropStep(project: string | null, slug: string, where: Where, say
   )
   return out.ok ? { ...out, stop } : out
 }
-
-/* ------------------------------------------------------------------ the changes that can be taken back */
-
-export const CHANGES_FILE = 'changes.json'
-const CHANGES_VERSION = 1
-/** How many are kept; the oldest goes first. */
-export const CHANGES_KEPT = 20
-
-type Moved = { id: string; at: string; by: By; kind: 'moved'; title: string; from: string; to: string; made: boolean; position: number; was: unknown; landed: unknown; seen?: boolean }
-type Made = { id: string; at: string; by: By; kind: 'epic'; title: string; slug: string; after: string; seen?: boolean }
-/** What a step's own conversation did to it through a caller-step tool (`stepTools.ts`), 1.24.0. `step` is its id in the plan; `value` the ref, the note's words or the outcome's id. */
-export type StepDid = 'linked' | 'unlinked' | 'noted' | 'ticked'
-type Did = { id: string; at: string; by: By; kind: 'step'; did: StepDid; title: string; slug: string; step: string; value: string; label?: string; seen?: boolean }
-/** A follow-up step a conversation made: at the end of `slug`, or (`alone`) as a journey of its own; `landed` is the step as written. */
-type Created = { id: string; at: string; by: By; kind: 'created'; title: string; slug: string; alone: boolean; landed: unknown; seen?: boolean }
-/**
- * An edit of the project's kinds of work (`kindsStore.ts`, #75): the table as it was (`before`, null when there was
- * no file and the shipped four were the table) and as the edit left it (`after`, `stable`). Taken back by
- * `takeBackKinds`, while the table is still as the edit left it.
- */
-export type KindsChanged = { id: string; at: string; by: By; kind: 'kinds'; title: string; said: string; before: unknown; after: string; seen?: boolean }
-/**
- * A journey an agent began with `create_journey` (Jalez/kehikko#734): `after` is the record as it was begun (`stable`).
- * Taken back — the journey removed — only while it is still exactly that; once anything has happened in it, it is the
- * person's, and no door removes it.
- */
-type Begun = { id: string; at: string; by: By; kind: 'begun'; title: string; slug: string; after: string; seen?: boolean }
-export type Change = Moved | Made | Did | Created | KindsChanged | Begun
-
-const DIDS: readonly StepDid[] = ['linked', 'unlinked', 'noted', 'ticked']
-
-/** Whether a change is about one journey: the page and an agent are shown the ones that are. */
-export function touches(change: Change, slug: string): boolean {
-  /* The kinds are the project's, not one journey's: they are offered in Settings › Kinds. */
-  if (change.kind === 'kinds') return false
-  return change.kind === 'moved' ? change.from === slug || change.to === slug : change.slug === slug
-}
-
-/** The same value, said the same way whatever order its keys were written in. */
-export function stable(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(stable).join(',')}]`
-  if (value && typeof value === 'object') {
-    return `{${Object.keys(value as object).sort().filter((key) => (value as Record<string, unknown>)[key] !== undefined).map((key) => `${JSON.stringify(key)}:${stable((value as Record<string, unknown>)[key])}`).join(',')}}`
-  }
-  return JSON.stringify(value) ?? 'null'
-}
-
-function changesPath(project: string | null): { path: string; root: string } | { why: string } {
-  const root = projectOf(project)
-  const made = makeDir(project)
-  if (made.trouble || made.dir === null || root === null) return { why: made.trouble ?? NOWHERE }
-  const local = localDir(root, made.dir)
-  if ('why' in local) return { why: local.why }
-  const path = join(local.dir, CHANGES_FILE)
-  const out = existsSync(path) ? escapes(root, path) : null
-  return out ? { why: out } : { path, root }
-}
-
-function changeIn(value: unknown): Change | null {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
-  const one = value as Record<string, unknown>
-  if (typeof one.id !== 'string' || typeof one.at !== 'string' || (one.by !== 'person' && one.by !== 'agent') || typeof one.title !== 'string') return null
-  if (one.kind === 'moved' && typeof one.from === 'string' && typeof one.to === 'string' && typeof one.position === 'number') return one as unknown as Moved
-  if (one.kind === 'epic' && typeof one.slug === 'string' && typeof one.after === 'string') return one as unknown as Made
-  if (one.kind === 'begun' && typeof one.slug === 'string' && typeof one.after === 'string') return one as unknown as Begun
-  if (one.kind === 'step' && DIDS.includes(one.did as StepDid) && typeof one.slug === 'string' && typeof one.step === 'string' && typeof one.value === 'string') return one as unknown as Did
-  if (one.kind === 'created' && typeof one.slug === 'string' && typeof one.alone === 'boolean') return one as unknown as Created
-  if (one.kind === 'kinds' && typeof one.said === 'string' && typeof one.after === 'string') return one as unknown as KindsChanged
-  return null
-}
-
-/** Every change kept for this project, oldest first. Never throws and never writes. */
-export function changesOf(project: string | null): Change[] {
-  try {
-    /* Found without making anything: a read writes nothing, not even the folder it would read from. */
-    const root = projectOf(project)
-    const dir = root === null ? null : folderOf(root)
-    if (root === null || dir === null) return []
-    const path = join(dir, LOCAL_FOLDER, CHANGES_FILE)
-    if (!existsSync(path) || escapes(root, path)) return []
-    const whole = JSON.parse(readFileSync(path, 'utf8')) as { changes?: unknown }
-    return Array.isArray(whole.changes) ? whole.changes.flatMap((one) => changeIn(one) ?? []) : []
-  } catch {
-    return []
-  }
-}
-
-/** Keep the list as given; null when kept, else why not. */
-function keepChanges(project: string | null, changes: readonly Change[]): string | null {
-  try {
-    const at = changesPath(project)
-    if ('why' in at) return at.why
-    const temporary = `${at.path}.${process.pid}.tmp`
-    rmSync(temporary, { force: true })
-    writeFileSync(temporary, `${JSON.stringify({ version: CHANGES_VERSION, changes: changes.slice(-CHANGES_KEPT) }, null, 2)}\n`, { flag: 'wx' })
-    renameSync(temporary, at.path)
-    return null
-  } catch (error) {
-    return error instanceof Error ? error.message : String(error)
-  }
-}
-
-/** A change in words, as the page and an agent read it. */
-export function changeSaid(change: Change): string {
-  const by = BY_SAID[change.by]
-  if (change.kind === 'kinds') return `${by}: ${change.said}`
-  if (change.kind === 'epic') return `${by} made “${change.title}” an epic.`
-  if (change.kind === 'begun') return `${by} began the journey of ${change.slug || 'Root'}, “${change.title}”.`
-  if (change.kind === 'created') return change.alone ? `${by} made the step “${change.title}”, standing alone.` : `${by} added the step “${change.title}” to ${change.slug}.`
-  if (change.kind === 'step') {
-    if (change.did === 'linked') return `${by} linked ${change.value} to “${change.title}”.`
-    if (change.did === 'unlinked') return `${by} took ${change.value} off “${change.title}”.`
-    if (change.did === 'noted') return `${by} noted on “${change.title}”: ${change.value}`
-    return `${by} ticked “${change.label ?? change.value}” on “${change.title}”.`
-  }
-  return change.made ? `${by} moved “${change.title}” out of ${change.from} to stand alone.` : `${by} moved “${change.title}” from ${change.from} to ${change.to}.`
-}
-
-const viewOf = (change: Change): ChangeView => ({ id: change.id, kind: change.kind, by: change.by, at: change.at, said: changeSaid(change), seen: change.seen === true })
-
-/** The changes that touch one journey, oldest first, as the page is handed them. */
-export function changesFor(project: string | null, slug: string): ChangeView[] {
-  return changesOf(project)
-    .filter((one) => touches(one, slug))
-    .map(viewOf)
-}
-
-export function keepChange(project: string | null, change: Change): { view: ChangeView; unkept: string } {
-  const why = keepChanges(project, [...changesOf(project), change])
-  return { view: viewOf(change), unkept: why ? ` It cannot be taken back: that it happened could not be kept (${why}).` : '' }
-}
-
-export const newId = (): string => randomBytes(6).toString('hex')
 
 /* ------------------------------------------------------------------ move out */
 
@@ -595,79 +450,4 @@ export function putAway(project: string | null, id: string): string | null {
   const all = changesOf(project)
   if (!all.some((one) => one.id === id)) return null
   return keepChanges(project, all.map((one) => (one.id === id ? { ...one, seen: true } : one)))
-}
-
-/* ------------------------------------------------------------------ telling */
-
-export interface Teller {
-  /** Tell every conversation at a place, from this server, through the host. */
-  tell: (project: string, place: MessagePlace, body: string) => Promise<{ ok: boolean; why: string }>
-}
-
-/** How this server tells; a test stands another in. The host's `messages.tell`, with the project named. */
-export const TELL: Teller = {
-  async tell(project, place, body) {
-    const asked = await askHost('messages.tell', { to: { place }, body: body.slice(0, LIMITS.MESSAGE_BODY), kind: 'note' }, { module: ID, project })
-    if (!asked.ok) return { ok: false, why: asked.why }
-    const read = messageSendResult.safeParse(asked.data)
-    if (!read.success) return { ok: false, why: 'Kehikot answered with something that is not an answer to it.' }
-    return read.data.outcome === 'sent' ? { ok: true, why: '' } : { ok: false, why: read.data.why || 'Kehikot declined, and did not say why.' }
-  },
-}
-
-/** Tell the step's conversation, and say what came of it in a sentence (empty when there was nothing to tell). Never throws. */
-export async function told(project: string, tell: Tell | null, teller: Teller = TELL): Promise<string> {
-  if (!tell) return ''
-  if (!tell.places.length) return ' It is in no part, so no conversation of its own was told.'
-  const why: string[] = []
-  let sent = 0
-  for (const place of tell.places) {
-    const out = await teller.tell(project, place, tell.body).catch((error: unknown) => ({ ok: false, why: error instanceof Error ? error.message : String(error) }))
-    if (out.ok) sent += 1
-    else if (!why.includes(out.why)) why.push(out.why)
-  }
-  if (sent) return ' Its conversation was told.'
-  return ` Its conversation could not be told: ${why.join(' ')}`
-}
-
-/* ------------------------------------------------------------------ stopping a dropped step's conversation */
-
-/** What a stop came to; `tooOld`: the host does not answer `services.call` at all. */
-export type Stop = ServicesCallResult & { tooOld?: boolean }
-
-export interface Stopper {
-  /** Ask the host to stop the conversation this module started for a step (`agent.tasks.stop`, 2.125.0), for the conversation the token names. */
-  stop: (project: string, token: string, forStep: { epic: string; id: string }) => Promise<Stop>
-}
-
-/** How this server asks; a test stands another in. */
-export const STOP: Stopper = {
-  async stop(project, token, forStep) {
-    const asked = await askHost('services.call', { service: AGENT_TASKS, op: 'stop', body: { forStep }, token }, { module: ID, project, timeoutMs: LIMITS.SERVICE_CALL_MS })
-    if (asked.ok) return serviceCalled(AGENT_TASKS, 'stop', asked.data)
-    if (asked.declined === 'host-too-old') return { ...callDeclined(asked.why), tooOld: true }
-    return asked.refused === 'grant' ? callDeclined(asked.why) : callUnavailable(asked.why)
-  },
-}
-
-/** Whether a stop came to nothing because the host is from before 2.125.0: it relays no stop, or no call at all. */
-export const stopTooOld = (said: Stop): boolean => said.tooOld === true || (said.outcome === 'declined' && said.why === closedSaid(AGENT_TASKS, 'stop'))
-
-/**
- * Stop a dropped step's conversation, and say what came of it in a sentence. Empty when there is nothing to
- * add to what telling it already said: no token to ask with, or a host from before 2.125.0, which is told the
- * dropped step in words only (`told`). Never throws.
- */
-export async function stopped(project: string, token: string | null, forStep: { epic: string; id: string } | undefined, stopper: Stopper = STOP): Promise<string> {
-  if (!token || !forStep) return ''
-  const said: Stop = await stopper.stop(project, token, forStep).catch((error: unknown) => callUnavailable(error instanceof Error ? error.message : String(error)))
-  if (said.outcome === 'answered') {
-    const { outcome, why } = (said.answer ?? {}) as { outcome?: string; why?: string }
-    if (outcome === 'stopped') return ` ${why || 'Its conversation was stopped.'}`
-    return ` Its conversation was not stopped: ${why || 'Kehikot did not say why.'}`
-  }
-  if (stopTooOld(said)) return ''
-  if (said.outcome === 'asked') return ' Kehikot asks the person whether to stop its conversation.'
-  if (said.outcome === 'declined') return ` Its conversation was not stopped: ${said.why}`
-  return ` Its conversation could not be stopped: ${said.why}`
 }
