@@ -441,5 +441,6 @@ export const MANIFEST: Manifest = manifestSchema.parse({
     /* What an agent asked to do one step is told, built from the plan alone (`briefDoor.ts`): for the host only, which
        asks it before a space's own orchestrating starts a step. A protocol that does not name it carries it as it came. */
     'steps.brief': { brief: '/api/brief' },
+    'steps.decision': { answer: '/api/decision/answer' },
   },
 })

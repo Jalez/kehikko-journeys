@@ -72,6 +72,8 @@ export interface Gate {
   doneAt?: string
   /** Who marked it done. */
   doneBy?: string
+  answer?: string
+  answeredStep?: string
 }
 
 /** How each kind is said: a word, a mark that is a shape and not a colour, and a sentence. */
@@ -104,6 +106,8 @@ export function gatesOf(journey: object | null | undefined): Gate[] {
       const value = text(g[key])
       if (value) gate[key] = value
     }
+    if (gate.state === 'done' && gate.kind === 'decision' && typeof g.answer === 'string') gate.answer = g.answer
+    if (gate.answer && typeof g.answeredStep === 'string') gate.answeredStep = g.answeredStep
     const waits = Array.isArray(g.waitsOn) ? [...new Set(g.waitsOn.map(text).filter((one): one is string => Boolean(one)))] : []
     if (waits.length) gate.waitsOn = waits
     out.push(gate)

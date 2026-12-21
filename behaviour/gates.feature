@@ -31,3 +31,22 @@ Feature: Gates
     And the person opens the journey of "Checkout"
     Then the journey has no gates
     And the footer reads "Next: 1. A card is charged | 0/2 done"
+
+  @UC-JOURNEYS-21
+  Scenario: An Inbox answer survives a retry and reload without a conversation
+    Given no agent module is on the kehikko
+    And "Card" holds "Vault"
+    And the journey of "Card" is begun
+    And the journey of "Card" has the step "Save credentials" for "Vault", naming "gh#4"
+    And the agent added the decision gate "May we store cards?" for "legal", holding "Vault" in "Card"
+    When Inbox answers "May we store cards?" with "Only tokens" for "Vault" in "Card" and retries
+    And the person opens the journey of "Card"
+    Then the decision "May we store cards?" keeps "Only tokens" for "Vault"
+    And the footer reads "Next: 1. Save credentials | 0/1 done"
+
+  @UC-JOURNEYS-21
+  Scenario: An inline reply cannot complete an external action
+    Given the agent added the decision gate "Approve storage" for "legal", holding "Card" in "Checkout"
+    When the decision "Approve storage" for "Card" in "Checkout" requires "gh#7" and Inbox tries to answer
+    And the person opens the journey of "Checkout"
+    Then the footer reads "Next: 2. A receipt is mailed | 0/2 done · 1 blocked"

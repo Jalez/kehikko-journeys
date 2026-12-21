@@ -1,5 +1,6 @@
 import { vouchHost, type Before } from 'kehikot-module-protocol/serve'
 
+import { answerDecision, DECISION_PATH } from './decision.ts'
 import { stepOfPart } from './parts.ts'
 import { resolveProject } from './project.ts'
 import { readKinds } from './kindsStore.ts'
@@ -16,7 +17,8 @@ import { held, isSlug, journeyIn, planOf } from './store.ts'
  * Only Kehikot itself is answered (`vouchHost`: its caller header, and a server pass this module asks the hosts that
  * started it about). No page, agent or other module can have a brief from here, so none can steer a start through it.
  * The project is the host's to vouch for too (`resolveProject`): a folder is only read once the host says it is one.
- * It reads; it writes nothing.
+ * The brief is read-only. The same host and project checks protect POST /api/decision/answer
+ * (decision.ts), which writes the person's answer and settles the waiting gate.
  */
 
 export const BRIEF_PATH = '/api/brief'
@@ -33,20 +35,22 @@ export interface BriefDoorOptions {
 
 export function briefDoor(options: BriefDoorOptions = {}): Before {
   return async (request, { url }) => {
-    if (url.pathname !== BRIEF_PATH) return undefined
+    const decision = url.pathname === DECISION_PATH
+    if (!decision && url.pathname !== BRIEF_PATH) return undefined
     if (request.method !== 'POST') return json({ ok: false, error: 'this door takes POST' }, 405)
     const vouched = await (options.vouch ?? ((headers: Headers) => vouchHost(headers)))(request.headers)
     if (!vouched.ok) return json({ ok: false, error: vouched.why }, 403)
     let body: Record<string, unknown>
     try {
       const text = await request.text()
-      if (text.length > BODY_MOST) return json({ ok: false, error: 'that body is too large' }, 413)
+      if (text.length > (decision ? 64 * 1024 : BODY_MOST)) return json({ ok: false, error: 'that body is too large' }, 413)
       const read = JSON.parse(text) as unknown
       if (!read || typeof read !== 'object' || Array.isArray(read)) throw new Error('not an object')
       body = read as Record<string, unknown>
     } catch {
-      return json({ ok: false, error: 'the body must be a JSON object: { project, epic, step }' }, 400)
+      return json({ ok: false, error: 'the body must be a JSON object' }, 400)
     }
+    if (decision) return answerDecision(body, options.project ?? resolveProject)
     const { project, epic, step } = body
     if (typeof project !== 'string' || !project.trim() || typeof epic !== 'string' || !isSlug(epic) || typeof step !== 'string' || !step || step.length > 200) {
       return json({ ok: false, error: 'a brief is asked for { project, epic, step }: the project’s folder, the epic’s slug, the step’s id' }, 400)
