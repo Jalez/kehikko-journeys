@@ -116,9 +116,16 @@ export const agentReadSteps = defineSteps<JourneysWorld>((define) => {
     if (!one.failed || !one.text.includes(String(said))) throw new Error(`the agent was told${one.failed ? ', as a failure' : ''}: ${one.text}`)
   })
 
-  define('Kehikot reads the skills Journeys offers', () => {})
-  define('Journeys offers {string}', (_w, name) => {
-    const offered = (MANIFEST.declares?.skills ?? []).map((one) => one.name)
+  define('Kehikot reads the skills Journeys offers', async w => {
+    for (const { name } of MANIFEST.declares?.skills ?? []) {
+      const reply = await answer('GET', skillPath(name), new URLSearchParams(), null, null)
+      const text = reply?.raw?.bytes
+      if (typeof text !== 'string' || !text.trim()) throw new Error('Empty skill: ' + name)
+      w.skills.set(name, text)
+    }
+  })
+  define('Journeys offers {string}', (w, name) => {
+    const offered = [...w.skills.keys()]
     if (!offered.includes(String(name))) throw new Error(`Journeys offers ${JSON.stringify(offered)}`)
   })
   define('the text of {string} has the agent use {string} and {string}', async (_w, name, a, b) => {
