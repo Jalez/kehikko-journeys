@@ -133,6 +133,47 @@ export interface Outcome {
   moved: number
 }
 
+function writeAndVerify(project: string, from: string, journeys: Journey[], said: string[]): Outcome | null {
+  const made = makeDir(project)
+  if (made.trouble || made.dir === null) {
+    said.push(`refused: ${made.trouble ?? 'there is nowhere to write.'}`)
+    return { ok: false, said, moved: 0 }
+  }
+
+  const { path, trouble } = dataFile(project)
+  if (trouble || path === null) {
+    said.push(`refused: ${trouble ?? 'there is nowhere to write.'}`)
+    return { ok: false, said, moved: 0 }
+  }
+
+  const document = {
+    version: 1,
+    journeys: Object.fromEntries(journeys.map((j) => [j.slug, j])),
+  }
+  writeFileSync(path, `${JSON.stringify(document, null, 2)}\n`)
+  said.push(`wrote ${journeys.length} journeys to ${path}`)
+
+  /* Read back through the ordinary reader rather than the object just written,
+     which is the only version of this check worth running: it proves the file
+     on disk parses under the schema the app itself uses, not that a variable
+     still holds what was put in it. */
+  const landed = held(project)
+  if (landed.trouble) {
+    said.push(`the destination will not read back: ${landed.trouble}`)
+    said.push(`${from} is untouched. Nothing has been lost.`)
+    return { ok: false, said, moved: 0 }
+  }
+
+  const wrong = verify(journeys, landed.journeys)
+  if (wrong.length) {
+    for (const line of wrong) said.push(line)
+    said.push(`${from} is untouched. Nothing has been lost.`)
+    return { ok: false, said, moved: 0 }
+  }
+  said.push(`read back ${Object.keys(landed.journeys).length} journeys and every field matched`)
+  return null
+}
+
 /**
  * The migration itself.
  *
@@ -191,43 +232,8 @@ export function migrate(from: string, project: string, apply: boolean, moveAside
     return { ok: true, said, moved: 0 }
   }
 
-  const made = makeDir(project)
-  if (made.trouble || made.dir === null) {
-    said.push(`refused: ${made.trouble ?? 'there is nowhere to write.'}`)
-    return { ok: false, said, moved: 0 }
-  }
-
-  const { path, trouble } = dataFile(project)
-  if (trouble || path === null) {
-    said.push(`refused: ${trouble ?? 'there is nowhere to write.'}`)
-    return { ok: false, said, moved: 0 }
-  }
-
-  const document = {
-    version: 1,
-    journeys: Object.fromEntries(journeys.map((j) => [j.slug, j])),
-  }
-  writeFileSync(path, `${JSON.stringify(document, null, 2)}\n`)
-  said.push(`wrote ${journeys.length} journeys to ${path}`)
-
-  /* Read back through the ordinary reader rather than the object just written,
-     which is the only version of this check worth running: it proves the file
-     on disk parses under the schema the app itself uses, not that a variable
-     still holds what was put in it. */
-  const landed = held(project)
-  if (landed.trouble) {
-    said.push(`the destination will not read back: ${landed.trouble}`)
-    said.push(`${from} is untouched. Nothing has been lost.`)
-    return { ok: false, said, moved: 0 }
-  }
-
-  const wrong = verify(journeys, landed.journeys)
-  if (wrong.length) {
-    for (const line of wrong) said.push(line)
-    said.push(`${from} is untouched. Nothing has been lost.`)
-    return { ok: false, said, moved: 0 }
-  }
-  said.push(`read back ${Object.keys(landed.journeys).length} journeys and every field matched`)
+  const failure = writeAndVerify(project, from, journeys, said)
+  if (failure) return failure
 
   if (!moveAside) {
     said.push(`${from} is left where it is; it is this repository's own material, not the project's.`)

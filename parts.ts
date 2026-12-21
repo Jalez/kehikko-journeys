@@ -1,191 +1,11 @@
-import { LIMITS, PART_ID, partFile, slugFrom } from 'kehikot-module-protocol'
+import { LIMITS, PART_ID } from 'kehikot-module-protocol'
 import { stepPart } from './src/part.ts'
+import {
+  filesOf, headingFrom, idFor, idsOf, isSimple, named, shortened, trimmedRefs,
+  type Divided, type PartGroup, type PartStep, type Refused,
+} from './partModel.ts'
 
-/**
- * A part of an epic and the one step this app holds for it.
- *
- * ## The model
- *
- * An epic is divided into PARTS: an id, a name, an order. A part is the
- * epic's, not this app's. What this app holds for a part is **one step**, and
- * the step says which part it is the step of in its own `part` field. So a
- * journey has exactly as many steps as its epic has parts, in the same order,
- * and nothing here files, assigns or arranges: writing a step makes its part
- * and removing the step takes the part with it.
- *
- * ## Who keeps the list, and so who this file is for
- *
- * The list of parts is the epic's, and a host from protocol 1.2.0 keeps it in
- * the epic's own file. A host from before that reads it out of this app's
- * record instead: its `groups` — `{ id, heading, refs, files }` — counting a
- * step into a part when the step's `part` names the group's id. `keeper.ts`
- * says which of the two is true of an epic.
- *
- * Everything below the first two functions is for the second case and for
- * nothing else: the record keeps `groups`, one for each step, in the steps'
- * order, held to that by `mirrored` on every write, and each new part's id is
- * made here (`idFor`). A group carries what is the part's and not the step's:
- * its name (`heading`) and, where an earlier version wrote one, the document
- * the part covered (`files`). That document is carried and never set here any
- * more: what a part's document is belongs to whichever module keeps it.
- *
- * Where the host keeps the list none of it runs. A step's `part` is an id the
- * host made, `groups` is left exactly as it is in the record — unread and
- * unwritten — and the only arithmetic is on the steps (`doors.ts`).
- *
- * ## Everything here is arithmetic
- *
- * A record goes in and a record comes out, or a sentence for why not. No file
- * is read and nothing is written, so the store, both doors and the page load
- * the same functions.
- */
-
-/** As much of a step as this file reads. Anything else on it is carried. */
-export interface PartStep {
-  title?: string
-  body?: string
-  refs?: string[]
-  notes?: string[]
-  part?: string
-}
-
-/** As much of a group as this file reads. Anything else on it is carried. */
-export interface PartGroup {
-  heading?: string
-  refs?: string[]
-  id?: string
-  files?: string[]
-}
-
-/** As much of a record as this file reads. */
-export interface Divided<S extends PartStep = PartStep, G extends PartGroup = PartGroup> {
-  steps: S[]
-  groups: G[]
-  /** Present when the steps are kept somewhere else; see `stepsFrom` in `store.ts`. */
-  stepsFrom?: unknown
-  /** Headings that were never parts, set aside by `simplified`. Carried. */
-  headings?: unknown
-}
-
-export type Refused = { ok: false; error: string }
-
-function shortened(text: string, max = 80): string {
-  return text.length > max ? `${text.slice(0, max)}…` : text
-}
-
-const trimmedRefs = (raw: unknown): string[] => {
-  if (!Array.isArray(raw)) return []
-  const out: string[] = []
-  for (const one of raw) {
-    if (typeof one !== 'string') continue
-    const ref = one.trim()
-    if (ref && !out.includes(ref)) out.push(ref)
-  }
-  return out
-}
-
-/** A group's documents in the protocol's form, once each. */
-function filesOf(group: PartGroup | undefined): string[] {
-  const out: string[] = []
-  for (const one of Array.isArray(group?.files) ? group.files : []) {
-    const file = partFile(one)
-    if (file !== null && !out.includes(file)) out.push(file)
-  }
-  return out
-}
-
-/* ------------------------------------------------------------------ *
- * Reading a record that is already simple
- * ------------------------------------------------------------------ */
-
-/** The part a step is the step of: its group, or undefined in a record that is not simple. */
-export function partOf<G extends PartGroup>(record: { groups: G[] }, step: PartStep): G | undefined {
-  const id = stepPart(step)
-  return id === null ? undefined : record.groups.find((group) => group.id === id)
-}
-
-/** What a step's part is called: the name somebody gave it, else the step's title. */
-export function nameOf(record: { groups: PartGroup[] }, step: PartStep): string {
-  return (partOf(record, step)?.heading ?? '').trim() || (step.title ?? '').trim()
-}
-
-/** The one document a step's part covers, or null. */
-export function fileOf(record: { groups: PartGroup[] }, step: PartStep): string | null {
-  return filesOf(partOf(record, step))[0] ?? null
-}
-
-/**
- * Whether a part's name was given by a person, as opposed to being the step's
- * title standing in for one. A name that IS the title follows the title when
- * the title is reworded; a given one stays.
- */
-export function named(record: { groups: PartGroup[] }, step: PartStep): boolean {
-  const heading = (partOf(record, step)?.heading ?? '').trim()
-  return heading !== '' && heading !== headingFrom(step.title ?? '')
-}
-
-/** A step's title as a part's name: one line, no longer than a host will carry. */
-function headingFrom(title: string): string {
-  return title.trim().slice(0, LIMITS.TITLE)
-}
-
-/**
- * An id for a new part, from what it is called.
- *
- * A slug of the name, cut at a word and kept short: an id is what a host
- * stores for a pick and what an agent types, and a ninety-character title is
- * neither. `taken` is every id it must not be — the ids in the record and, in
- * a migration, every id the record ever answered to.
- */
-export function idFor(said: string, taken: ReadonlySet<string> | readonly string[], at = 1): string {
-  const has = taken instanceof Set ? taken : new Set(taken as readonly string[])
-  let base = slugFrom(said)
-  if (base.length > ID_LENGTH) {
-    const cut = base.slice(0, ID_LENGTH)
-    const dash = cut.lastIndexOf('-')
-    base = (dash >= ID_LENGTH / 2 ? cut.slice(0, dash) : cut).replace(/-+$/, '')
-  }
-  if (!base || !PART_ID.test(base)) base = `step-${at}`
-  let id = base
-  for (let n = 2; has.has(id); n += 1) id = `${base}-${n}`
-  return id
-}
-
-/** How long a made id may be. Shorter than the protocol allows (80), so `-2` always fits. */
-const ID_LENGTH = 40
-
-/**
- * Whether a record is already one part to a step.
- *
- * Every step names a part; every part is named by exactly one step; the parts
- * are in the steps' order; a part lists no references of its own and covers at
- * most one document, which no other part covers. A record that is all of that
- * is left exactly as it is by `simplified`.
- */
-export function isSimple(record: Divided): boolean {
-  const { steps, groups } = record
-  if (steps.length !== groups.length) return false
-  const ids = new Set<string>()
-  const files = new Set<string>()
-  for (let i = 0; i < steps.length; i += 1) {
-    const group = groups[i] as PartGroup
-    const id = group.id
-    if (typeof id !== 'string' || !PART_ID.test(id) || ids.has(id)) return false
-    if (stepPart(steps[i]) !== id) return false
-    ids.add(id)
-    if (typeof group.heading !== 'string' || !group.heading.trim()) return false
-    if ((group.refs ?? []).length) return false
-    const raw = Array.isArray(group.files) ? group.files : []
-    if (raw.length > 1) return false
-    if (raw.length === 1) {
-      const file = partFile(raw[0])
-      if (file === null || file !== raw[0] || files.has(file)) return false
-      files.add(file)
-    }
-    if (Object.hasOwn(group, 'files') && raw.length === 0) return false
-  }
-  return true
-}
+export { partOf, nameOf, fileOf, named, idFor, isSimple, type Divided, type PartGroup, type PartStep, type Refused } from './partModel.ts'
 
 /* ------------------------------------------------------------------ *
  * The older shape, read as the simple one
@@ -254,61 +74,24 @@ export interface SimplifyOptions {
   headings?: 'aside' | 'steps'
 }
 
-/** The id each group of the older shape answered to: the protocol's rule, without its limit of thirty-two. */
-function idsOf(groups: readonly PartGroup[]): string[] {
-  const taken = new Set<string>()
-  return groups.map((group, index) => {
-    const heading = typeof group.heading === 'string' ? group.heading.trim().slice(0, LIMITS.TITLE) : ''
-    const wanted = typeof group.id === 'string' && PART_ID.test(group.id) ? group.id : slugFrom(heading) || `part-${index + 1}`
-    let id = wanted
-    for (let n = 2; taken.has(id); n += 1) id = `${wanted.slice(0, 76)}-${n}`
-    taken.add(id)
-    return id
-  })
-}
-
 const quoted = (list: readonly string[]): string => list.map((one) => `“${shortened(one)}”`).join(', ')
 
-/**
- * A record of the older shape as one part to a step — the migration, whole.
- *
- * The older shape let a part hold many steps or none, a step be in no part,
- * two parts cover one document and a part cover several. This reads any of
- * that as the simple model and says, part by part, what it did. Pure: the
- * store shows the page the answer on every read without writing it, and
- * writes it on the first deliberate write.
- *
- * **Nothing a person wrote is dropped.** Every step is kept, with every field
- * it had. Every heading is kept — as its part's name, or under `headings`.
- * Every reference is kept, on a step or under `headings`. A document a part
- * no longer covers is named in the findings, and the record as it was is kept
- * beside the file by the store.
- *
- * The rules, in the order they apply:
- *
- *  - **A part with one step**: the step is the part's step. The part keeps
- *    its id, its name and its document.
- *  - **A part with several steps**: each step is a part. The first keeps the
- *    part's id, name and document; the others get an id from their title, are
- *    called by their title, and cover nothing.
- *  - **A part with no step**: a step is made for it — titled with the part's
- *    name, empty — so the part survives with its id and its document. It goes
- *    where the part was in the order. (Unless it was never a part; see
- *    `SimplifyOptions.headings`.)
- *  - **A step in no part** (or naming one the journey does not have): it is a
- *    part of its own, with an id from its title, covering nothing.
- *  - **Two parts covering one document**: the first in order keeps it.
- *  - **A part covering several documents**: it keeps the first no earlier
- *    part took.
- *  - **Refs listed under a part's heading** that its step does not
- *    name: added to that step.
- *  - **A journey whose steps are kept elsewhere** (`stepsFrom`, no stored
- *    step): no step is made here — that would turn "the steps are in the
- *    paper" into "the steps are these empty ones". Its headings are set aside.
- */
-export function simplified<R extends Divided>(record: R, options: SimplifyOptions = {}): Simplified<R> {
-  if (isSimple(record)) return { record, changed: false, findings: [], fates: [], gone: [] }
+interface Slot {
+  step: PartStep
+  group: PartGroup
+  /** The old part this came from, or -1. */
+  from: number
+  how: 'kept' | 'made' | 'split' | 'unfiled'
+  /** Zero-based position in the old record, or -1 for a made step. */
+  old: number
+}
 
+const carried = (group: PartGroup | undefined, id: string, heading: string, file: string | null): PartGroup => {
+  const { files: _files, refs: _refs, heading: _heading, id: _id, ...rest } = group ?? {}
+  return { ...rest, heading, refs: [], id, ...(file === null ? {} : { files: [file] }) }
+}
+
+function planParts(record: Divided, options: SimplifyOptions) {
   const groups = record.groups as PartGroup[]
   const steps = record.steps as PartStep[]
   const findings: Finding[] = []
@@ -364,26 +147,17 @@ export function simplified<R extends Divided>(record: R, options: SimplifyOption
     }
     return mine
   })
+  return { groups, steps, findings, was, elsewhere, inGroup, groupOfStep, aside, fileOfGroup }
+}
 
+type PartPlan = ReturnType<typeof planParts>
+
+function slotsForSteps(plan: PartPlan): Slot[] {
+  const { groups, steps, findings, was, inGroup, groupOfStep, fileOfGroup } = plan
   /* Every id the record answered to is spoken for, so no made id can be mistaken for one. */
   const ids = new Set(was)
 
-  interface Slot {
-    step: PartStep
-    group: PartGroup
-    /** The old part this came from, or -1. */
-    from: number
-    how: 'kept' | 'made' | 'split' | 'unfiled'
-    /** Zero-based position in the old record, or -1 for a made step. */
-    old: number
-  }
-
-  const carried = (group: PartGroup | undefined, id: string, heading: string, file: string | null): PartGroup => {
-    const { files: _files, refs: _refs, heading: _heading, id: _id, ...rest } = group ?? {}
-    return { ...rest, heading, refs: [], id, ...(file === null ? {} : { files: [file] }) }
-  }
-
-  const slots: Slot[] = steps.map((step, s) => {
+  return steps.map((step, s) => {
     const g = groupOfStep[s] as number | null
     const title = headingFrom(step.title ?? '')
     if (g !== null && (inGroup.get(g) as number[])[0] === s) {
@@ -416,7 +190,10 @@ export function simplified<R extends Divided>(record: R, options: SimplifyOption
       old: s,
     }
   })
+}
 
+function addMissingSteps(plan: PartPlan, slots: Slot[]) {
+  const { groups, findings, was, inGroup, aside, fileOfGroup } = plan
   /* A step for each part that had none, put where the part was in the order:
      after the last step of the nearest part before it, else before the first
      step of the nearest part after it, else at the end. */
@@ -452,6 +229,10 @@ export function simplified<R extends Divided>(record: R, options: SimplifyOption
     })
   })
 
+}
+
+function describeChanges(plan: PartPlan, slots: Slot[]) {
+  const { groups, findings, was, elsewhere, inGroup, aside, fileOfGroup } = plan
   /* Said once each, however many steps or headings it is about. */
   groups.forEach((group, g) => {
     const mine = inGroup.get(g) ?? []
@@ -506,6 +287,54 @@ export function simplified<R extends Divided>(record: R, options: SimplifyOption
         + `steps ${LIMITS.PARTS + 1} to ${slots.length} cannot be picked there.`,
     })
   }
+  return setAside
+}
+
+/**
+ * A record of the older shape as one part to a step — the migration, whole.
+ *
+ * The older shape let a part hold many steps or none, a step be in no part,
+ * two parts cover one document and a part cover several. This reads any of
+ * that as the simple model and says, part by part, what it did. Pure: the
+ * store shows the page the answer on every read without writing it, and
+ * writes it on the first deliberate write.
+ *
+ * **Nothing a person wrote is dropped.** Every step is kept, with every field
+ * it had. Every heading is kept — as its part's name, or under `headings`.
+ * Every reference is kept, on a step or under `headings`. A document a part
+ * no longer covers is named in the findings, and the record as it was is kept
+ * beside the file by the store.
+ *
+ * The rules, in the order they apply:
+ *
+ *  - **A part with one step**: the step is the part's step. The part keeps
+ *    its id, its name and its document.
+ *  - **A part with several steps**: each step is a part. The first keeps the
+ *    part's id, name and document; the others get an id from their title, are
+ *    called by their title, and cover nothing.
+ *  - **A part with no step**: a step is made for it — titled with the part's
+ *    name, empty — so the part survives with its id and its document. It goes
+ *    where the part was in the order. (Unless it was never a part; see
+ *    `SimplifyOptions.headings`.)
+ *  - **A step in no part** (or naming one the journey does not have): it is a
+ *    part of its own, with an id from its title, covering nothing.
+ *  - **Two parts covering one document**: the first in order keeps it.
+ *  - **A part covering several documents**: it keeps the first no earlier
+ *    part took.
+ *  - **Refs listed under a part's heading** that its step does not
+ *    name: added to that step.
+ *  - **A journey whose steps are kept elsewhere** (`stepsFrom`, no stored
+ *    step): no step is made here — that would turn "the steps are in the
+ *    paper" into "the steps are these empty ones". Its headings are set aside.
+ */
+export function simplified<R extends Divided>(record: R, options: SimplifyOptions = {}): Simplified<R> {
+  if (isSimple(record)) return { record, changed: false, findings: [], fates: [], gone: [] }
+
+  const plan = planParts(record, options)
+  const slots = slotsForSteps(plan)
+  addMissingSteps(plan, slots)
+  const setAside = describeChanges(plan, slots)
+  const { groups, findings, was, inGroup, aside, fileOfGroup } = plan
 
   const fates: Fate[] = groups.map((group, g) => {
     const at = slots.findIndex((slot) => slot.from === g && (slot.how === 'kept' || slot.how === 'made'))

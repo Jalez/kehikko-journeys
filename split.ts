@@ -34,10 +34,21 @@ type Raw = Record<string, unknown>
 
 const keyOf = (ids: readonly string[]): string => ids.join('/')
 
-export function splitByTree(record: Raw, epic: SubtreeNode): Piece[] {
-  const steps = (Array.isArray(record.steps) ? record.steps : []).filter((one): one is Raw => !!one && typeof one === 'object' && !Array.isArray(one))
-  if (record.stepsFrom !== undefined && record.stepsFrom !== null) return [{ node: epic, record }]
+function localSteps(mine: Raw[]) {
+  const ids = new Set(mine.map(stepPart).filter((one): one is string => one !== null))
+  return mine.map((step) => {
+    const out = { ...step }
+    if (typeof out.under === 'string' && !ids.has(out.under)) delete out.under
+    if (Array.isArray(out.after)) {
+      const after = out.after.filter((id) => typeof id === 'string' && ids.has(id))
+      if (after.length) out.after = after
+      else delete out.after
+    }
+    return out
+  })
+}
 
+function groupBySpace(steps: Raw[], epic: SubtreeNode) {
   /* The spaces under the epic, every depth, the shallowest first for an id more than one of them has. */
   const all = flatten(epic)
   const byKey = new Map(all.map(({ node }) => [keyOf(node.ids), node]))
@@ -89,24 +100,21 @@ export function splitByTree(record: Raw, epic: SubtreeNode): Piece[] {
     const at = first === -1 ? rest.length : had.slice(0, first).filter((step) => !theirs.has(step)).length
     groups.set(keyOf(node.ids), [...rest.slice(0, at), ...chain, ...rest.slice(at)])
   }
+  return { all, groups }
+}
 
+export function splitByTree(record: Raw, epic: SubtreeNode): Piece[] {
+  const steps = (Array.isArray(record.steps) ? record.steps : []).filter((one): one is Raw => !!one && typeof one === 'object' && !Array.isArray(one))
+  if (record.stepsFrom !== undefined && record.stepsFrom !== null) return [{ node: epic, record }]
+
+  const { all, groups } = groupBySpace(steps, epic)
   const gates = Array.isArray(record.gates) ? record.gates.filter((one): one is Raw => !!one && typeof one === 'object') : []
   const pieces: Piece[] = []
   for (const { node } of all) {
     const key = keyOf(node.ids)
     const mine = groups.get(key) ?? []
     if (node !== epic && !mine.length) continue
-    const ids = new Set(mine.map(stepPart).filter((one): one is string => one !== null))
-    const kept = mine.map((step) => {
-      const out = { ...step }
-      if (typeof out.under === 'string' && !ids.has(out.under)) delete out.under
-      if (Array.isArray(out.after)) {
-        const after = out.after.filter((id) => typeof id === 'string' && ids.has(id))
-        if (after.length) out.after = after
-        else delete out.after
-      }
-      return out
-    })
+    const kept = localSteps(mine)
     if (node === epic) {
       pieces.push({ node, record: { ...record, steps: kept } })
       continue

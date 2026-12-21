@@ -254,18 +254,7 @@ function Why({ refName, verdict, canMark }: { refName: string; verdict: Verdict;
             void markDisposition(refName, value, needsTarget ? target : undefined)
           }}
         >
-          <select
-            aria-label={`Why ${refName} closed`}
-            value={value}
-            onChange={(event) => setValue(event.target.value as DispositionValue)}
-            className="h-6 rounded border bg-background px-1 text-xs"
-          >
-            {DISPOSITIONS.map((option) => (
-              <option key={option} value={option}>
-                {WORDS[option]}
-              </option>
-            ))}
-          </select>
+          <DispositionPicker refName={refName} value={value} setValue={setValue} />
           {needsTarget && (
             <input
               aria-label={value === 'duplicate' ? 'Duplicate of which reference' : 'Superseded by which reference'}
@@ -334,4 +323,25 @@ function Who({ refName }: { refName: string }) {
     )
   }
   return null
+}
+
+function DispositionPicker({ refName, value, setValue }: {
+  refName: string
+  value: DispositionValue
+  setValue: (value: DispositionValue) => void
+}) {
+  return (
+    <select
+      aria-label={`Why ${refName} closed`}
+      value={value}
+      onChange={(event) => setValue(event.target.value as DispositionValue)}
+      className="h-6 rounded border bg-background px-1 text-xs"
+    >
+      {DISPOSITIONS.map((option) => (
+        <option key={option} value={option}>
+          {WORDS[option]}
+        </option>
+      ))}
+    </select>
+  )
 }

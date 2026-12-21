@@ -7,12 +7,12 @@ import { Button } from '@/components/ui/button.tsx'
 
 import { cn } from '@/lib/utils.ts'
 
-import { cardsUnder, facetsOfRef, stateOf, standing, toneOf, type Standing, type Tone } from '../live/lookup.ts'
+import { cardsUnder, facetsOfRef, standing, type Standing } from '../live/lookup.ts'
 import { named } from '../../parts.ts'
 import { delivering } from '../gates.ts'
 import { ASKED_ABOUT, askedSaid } from '../asked.ts'
 import { inPart, makeGateOfNote, nameOfPart, pick, setEditing, setFolds, startAnswer, startStep, targetOf, toggleFold } from '../journeys.ts'
-import type { Live, Step } from '../kinds.ts'
+import type { Step } from '../kinds.ts'
 import { pickedState } from '../refs.ts'
 import { Card } from './card.tsx'
 import { DoneWhen } from './doneWhen.tsx'
@@ -23,6 +23,9 @@ import { aroundOf, useReading } from './reading.tsx'
 import { nextOf, statusOf, statusSaid, treeOf } from '../live/status.ts'
 import { lifeBadge } from '../life.ts'
 import { AskLine, LifeActions, LifeLine } from './life.tsx'
+import { bundlesOf, foldSummary } from './folds.ts'
+
+export * from './folds.ts'
 
 /**
  * Where a step sits in the journey's tree and where its issue stands: "Next", what it is under and
@@ -99,61 +102,6 @@ export function StepStart({ index }: { index: number }) {
       )}
     </div>
   )
-}
-
-/**
- * A card and the changes the tracker hangs under it, as one fold.
- *
- * Built from what `cardsUnder` draws and what the filter kept. A change kept
- * under an issue the filter hid is not orphaned under the wrong parent: it
- * becomes a bundle of its own, drawn as a loose change, because the issue it
- * would have been indented under is not on the page.
- */
-export interface Bundle {
-  ref: string
-  under: string[]
-}
-
-export function bundlesOf(
-  drawn: readonly { ref: string; under: boolean }[],
-  kept: readonly { ref: string; under: boolean }[] = drawn,
-): Bundle[] {
-  const keep = new Set(kept)
-  const out: Bundle[] = []
-  let owner: Bundle | null = null
-  for (const card of drawn) {
-    if (!card.under) {
-      owner = keep.has(card) ? { ref: card.ref, under: [] } : null
-      if (owner) out.push(owner)
-    } else if (keep.has(card)) {
-      if (owner) owner.under.push(card.ref)
-      else out.push({ ref: card.ref, under: [] })
-    }
-  }
-  return out
-}
-
-const TALLY: { tone: Tone; word: string }[] = [
-  { tone: 'open', word: 'open' },
-  { tone: 'draft', word: 'draft' },
-  { tone: 'merged', word: 'merged' },
-  { tone: 'closed', word: 'closed' },
-  { tone: 'unseen', word: 'not seen' },
-]
-
-/**
- * One line standing for the changes under a folded issue: "3 changes · 2
- * merged · 1 closed". Every change the filter kept is counted, folded or not —
- * a fold hides the cards and never the fact of them.
- */
-export function foldSummary(live: Live | null, changes: readonly string[]): string {
-  const tones = changes.map((ref) => toneOf(stateOf(live, ref)))
-  const parts = [`${changes.length} ${changes.length === 1 ? 'change' : 'changes'}`]
-  for (const { tone, word } of TALLY) {
-    const n = tones.filter((t) => t === tone).length
-    if (n) parts.push(`${n} ${word}`)
-  }
-  return parts.join(' · ')
 }
 
 const ASIDE: Record<Standing['aside'][number]['value'], string> = {

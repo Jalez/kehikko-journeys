@@ -1151,18 +1151,30 @@ async function savingStep(
   /* Kept by the store: there is nothing left to hold for that box. */
   hold(target, null)
   const now = out.journey
-  const saved = fresh ? now.steps[now.steps.length - 1] : now.steps[position - 1]
-  const loose = (now.listed ?? null) !== null && !inPart(now, saved)
-  let said = out.said || 'kept'
-  if (asked?.said === 'declined' && loose) said = `Kept, in no part: the host did not add one. ${asked.why}`
-  else if (asked?.said === 'cannot' && loose && (fresh || how.make)) {
-    said = 'Kept, in no part: the list of this epic’s parts is kept by the host, and there is no host here to add one to it.'
-  } else if (asked?.said === 'declined' && !fresh && !how.make) said = `Kept. The part was not renamed: ${asked.why}`
+  const said = savedStepMessage(now, position, fresh, how.make, asked, out.said)
   set({ editing: -1, adding: false, addingFor: null, journey: now, said })
   /* The step may name references it did not name before, and the reading on
      screen was asked for the old ones. Not awaited: the save is done, and the
      states beside the references arrive when the host answers. */
   void fill()
+}
+
+function savedStepMessage(
+  now: JourneyView,
+  position: number,
+  fresh: boolean,
+  make: boolean | undefined,
+  asked: Asked | null,
+  message: string | undefined,
+) {
+  const saved = fresh ? now.steps[now.steps.length - 1] : now.steps[position - 1]
+  const loose = (now.listed ?? null) !== null && !inPart(now, saved)
+  let said = message || 'kept'
+  if (asked?.said === 'declined' && loose) said = `Kept, in no part: the host did not add one. ${asked.why}`
+  else if (asked?.said === 'cannot' && loose && (fresh || make)) {
+    said = 'Kept, in no part: the list of this epic’s parts is kept by the host, and there is no host here to add one to it.'
+  } else if (asked?.said === 'declined' && !fresh && !make) said = `Kept. The part was not renamed: ${asked.why}`
+  return said
 }
 
 /** What a step's part is called: the host's name for it where the host keeps the list, else the record's. */

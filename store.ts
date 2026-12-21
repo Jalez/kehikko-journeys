@@ -1380,36 +1380,9 @@ export function createJourney(
     }
   }
 
-  let seed: Record<string, unknown> = {}
-  /* On the tree, `placeOf` found the space in the host's tree at any depth (or refused above): it exists whether or
-     not it is a top-level epic, and a canvas on it shows its journey (Jalez/kehikko#730). */
-  let from: 'host-answer' | 'host-file' | 'space' | 'nothing' = where.node ? 'space' : 'nothing'
-  let file: string | null = null
-  if (given.seed !== undefined && given.seed !== null) {
-    if (typeof given.seed !== 'object' || Array.isArray(given.seed)) {
-      return { ok: false, error: `what the host answered for "${slug}" is not an epic, so nothing was created.` }
-    }
-    seed = given.seed as Record<string, unknown>
-    from = 'host-answer'
-  } else if (!where.node) {
-    /* The host's own file for an epic is read only in the flat layout, where an epic is all a journey can be of.
-       On the tree the page hands over what the host holds (`epic.get`), and otherwise the space's name is the title. */
-    const host = hostEpic(projectPath, slug)
-    if (host.found === 'unreadable') {
-      return {
-        ok: false,
-        error:
-          `${host.path} is the host’s file for "${slug}" and it could not be read as JSON, so nothing was created. `
-          + 'A journey made without it would hide whatever steps that file holds: once this app keeps a record for '
-          + 'an epic, a host reads the record and not its own file. Fix the file, then create the journey.',
-      }
-    }
-    if (host.found === 'epic') {
-      seed = host.epic
-      from = 'host-file'
-      file = host.path
-    }
-  }
+  const source = journeySeed(projectPath, slug, given, Boolean(where.node))
+  if (!source.ok) return source
+  const { seed, from, file } = source
 
   const said = typeof seed.title === 'string' && seed.title.trim() ? seed.title.trim() : ''
   const title = said || (given.title ?? '').trim() || (where.node?.name ?? '')
@@ -1449,6 +1422,45 @@ export function createJourney(
   const written = writeJourney(projectPath, simple.record)
   if (!written.ok) return written
   return { ok: true, journey: written.journey, from, file, findings: simple.findings, keeper: written.keeper }
+}
+
+function journeySeed(
+  projectPath: string | null | undefined,
+  slug: string,
+  given: { seed?: unknown },
+  onTree: boolean,
+) {
+  let seed: Record<string, unknown> = {}
+  /* On the tree, `placeOf` found the space in the host's tree at any depth (or refused above): it exists whether or
+     not it is a top-level epic, and a canvas on it shows its journey (Jalez/kehikko#730). */
+  let from: 'host-answer' | 'host-file' | 'space' | 'nothing' = onTree ? 'space' : 'nothing'
+  let file: string | null = null
+  if (given.seed !== undefined && given.seed !== null) {
+    if (typeof given.seed !== 'object' || Array.isArray(given.seed)) {
+      return { ok: false as const, error: `what the host answered for "${slug}" is not an epic, so nothing was created.` }
+    }
+    seed = given.seed as Record<string, unknown>
+    from = 'host-answer'
+  } else if (!onTree) {
+    /* The host's own file for an epic is read only in the flat layout, where an epic is all a journey can be of.
+       On the tree the page hands over what the host holds (`epic.get`), and otherwise the space's name is the title. */
+    const host = hostEpic(projectPath, slug)
+    if (host.found === 'unreadable') {
+      return {
+        ok: false as const,
+        error:
+          `${host.path} is the host’s file for "${slug}" and it could not be read as JSON, so nothing was created. `
+          + 'A journey made without it would hide whatever steps that file holds: once this app keeps a record for '
+          + 'an epic, a host reads the record and not its own file. Fix the file, then create the journey.',
+      }
+    }
+    if (host.found === 'epic') {
+      seed = host.epic
+      from = 'host-file'
+      file = host.path
+    }
+  }
+  return { ok: true as const, seed, from, file }
 }
 
 /* ------------------------------------------------------------------ *
