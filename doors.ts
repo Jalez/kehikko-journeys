@@ -531,25 +531,14 @@ interface StepFields {
   notes: string[]
 }
 
-/**
- * The record with the step at `at` (zero-based; one past the end appends) written, or why it cannot be:
- * every refusal `set_step` and `patch_step` share. Nothing is written here, and a loop between steps is
- * the caller's to check, on the record it is about to write.
- */
-function stepInto(
-  journey: Journey,
-  keeper: Keeper,
-  at: number,
-  step: StepFields,
-  given: Given,
-): { ok: false; error: string } | { ok: true; record: Journey; said: string } {
-  if (!step.title) return { ok: false, error: 'a step has to say what becomes true' }
+function parseStepEdit(journey: Journey, at: number, step: StepFields, given: Given) {
+  if (!step.title) return { ok: false as const, error: 'a step has to say what becomes true' }
   const long = tooLong(step.body)
-  if (long) return { ok: false, error: long }
+  if (long) return { ok: false as const, error: long }
   let parsed = stepSchema.parse({ ...journey.steps[at], ...step })
   if (given.doneWhen !== undefined) {
     const listed = replaceOutcomes(parsed, given.doneWhen)
-    if (!listed.ok) return { ok: false, error: `${listed.error} The step was not written.` }
+    if (!listed.ok) return { ok: false as const, error: `${listed.error} The step was not written.` }
     parsed = listed.step
   }
   /* Its place in the tree. An id that names no step is refused, never kept pointing at nothing. */
@@ -557,7 +546,7 @@ function stepInto(
     if (given.under === null) delete parsed.under
     else {
       const known = journey.steps.some((one, i) => i !== at && stepPart(one) === given.under)
-      if (!known) return { ok: false, error: `“${given.under}” is not the id of another step of this journey, so nothing can be under it. The step was not written.` }
+      if (!known) return { ok: false as const, error: `“${given.under}” is not the id of another step of this journey, so nothing can be under it. The step was not written.` }
       parsed.under = given.under
     }
   }
@@ -569,7 +558,7 @@ function stepInto(
     if (given.phase === null) delete parsed.phase
     else {
       const phases = phasesOf(journey)
-      if (!phases.some((one) => one.id === given.phase)) return { ok: false, error: `${notAPhase(phases, given.phase)} The step was not written.` }
+      if (!phases.some((one) => one.id === given.phase)) return { ok: false as const, error: `${notAPhase(phases, given.phase)} The step was not written.` }
       parsed.phase = given.phase
     }
   }
@@ -587,7 +576,7 @@ function stepInto(
     const unknown = given.blockedBy.filter((id) => !known.has(id))
     if (unknown.length) {
       return {
-        ok: false,
+        ok: false as const,
         error:
           `${andSaid(unknown.map((one) => `“${one}”`))} ${unknown.length === 1 ? 'is not the id of a gate' : 'are not ids of gates'} of this journey. `
           + 'A gate is made with `set_gate`, and `get_journey` lists them. The step was not written.',
@@ -601,10 +590,10 @@ function stepInto(
     const roles: Record<string, string> = {}
     for (const [ref, role] of Object.entries(given.roles)) {
       if (!isRefRole(role)) {
-        return { ok: false, error: `“${role}” is not a role for ${ref}: a ref ${REF_ROLES.join(', ')} the step. The step was not written.` }
+        return { ok: false as const, error: `“${role}” is not a role for ${ref}: a ref ${REF_ROLES.join(', ')} the step. The step was not written.` }
       }
       if (!parsed.refs.includes(ref)) {
-        return { ok: false, error: `${ref} is not one of this step’s refs, so it has no role here. Put it in \`refs\` too. The step was not written.` }
+        return { ok: false as const, error: `${ref} is not one of this step’s refs, so it has no role here. Put it in \`refs\` too. The step was not written.` }
       }
       if (role !== 'delivers') roles[ref] = role
     }
@@ -615,6 +604,24 @@ function stepInto(
     if (Object.keys(kept).length) parsed.roles = kept
     else delete parsed.roles
   }
+  return { ok: true as const, parsed }
+}
+
+/**
+ * The record with the step at `at` (zero-based; one past the end appends) written, or why it cannot be:
+ * every refusal `set_step` and `patch_step` share. Nothing is written here, and a loop between steps is
+ * the caller's to check, on the record it is about to write.
+ */
+function stepInto(
+  journey: Journey,
+  keeper: Keeper,
+  at: number,
+  step: StepFields,
+  given: Given,
+): { ok: false; error: string } | { ok: true; record: Journey; said: string } {
+  const edit = parseStepEdit(journey, at, step, given)
+  if (!edit.ok) return edit
+  const { parsed } = edit
   let record: Journey
   let said = ''
   if (keeper.by === 'host') {
@@ -1025,28 +1032,12 @@ function stepsHeldBy(journey: Journey, gate: string, ids: readonly string[]): Jo
   })
 }
 
-/**
- * Add or change one gate: what stands in the way that is not a step.
- *
- * A patch, unlike `setStep`: a field left out stays as it was, "" clears an optional one. A new
- * gate needs a `kind` and a `title`; its id is made from the title unless the caller names one. An
- * `issue` gate names its `ref`; a `ref-elsewhere` gate names its `ref` and the `epic` that owns it.
- *
- * `state: 'done'` records who (`by`, required) and when; `'open'` takes both off again. That is
- * the one way a work, decision or access gate is ever done — no tracker can say so.
- *
- * `blocks`, when given, is the whole list of steps (by id) the gate holds: it is added to each of
- * their `blockedBy` and taken off every other step's. Nothing is written on any refusal.
- */
-function setGate(project: string | null, slug: string, asked: GateGiven, now: Date = new Date()): GateWritten {
-  const found = journeyFor(project, slug)
-  if (!found.ok) return found
-  const { journey, store } = found
+function prepareGate(journey: Journey, asked: GateGiven, now: Date) {
   const gates = gatesOf(journey)
   const raw = Array.isArray(journey.gates) ? journey.gates : []
   const at = asked.id ? raw.findIndex((one) => one.id === asked.id) : -1
   const before = at >= 0 ? gates.find((one) => one.id === asked.id) : undefined
-  const refuse = (why: string): GateWritten => ({ ok: false, error: `${why} Nothing was written.` })
+  const refuse = (why: string) => ({ ok: false as const, error: `${why} Nothing was written.` })
 
   if (asked.id && !before && !GATE_ID.test(asked.id)) {
     return refuse(`“${asked.id}” is not a gate of this journey, and not a name one could have: lower-case letters, digits and dashes.`)
@@ -1118,6 +1109,30 @@ function setGate(project: string | null, slug: string, asked: GateGiven, now: Da
     ...(state === 'done' && doneAt ? { doneAt } : {}),
     ...(state === 'done' && doneBy ? { doneBy } : {}),
   }
+  return { ok: true as const, gate, before, raw, at, blockedSteps, blockedRefs }
+}
+
+/**
+ * Add or change one gate: what stands in the way that is not a step.
+ *
+ * A patch, unlike `setStep`: a field left out stays as it was, "" clears an optional one. A new
+ * gate needs a `kind` and a `title`; its id is made from the title unless the caller names one. An
+ * `issue` gate names its `ref`; a `ref-elsewhere` gate names its `ref` and the `epic` that owns it.
+ *
+ * `state: 'done'` records who (`by`, required) and when; `'open'` takes both off again. That is
+ * the one way a work, decision or access gate is ever done — no tracker can say so.
+ *
+ * `blocks`, when given, is the whole list of steps (by id) the gate holds: it is added to each of
+ * their `blockedBy` and taken off every other step's. Nothing is written on any refusal.
+ */
+function setGate(project: string | null, slug: string, asked: GateGiven, now: Date = new Date()): GateWritten {
+  const found = journeyFor(project, slug)
+  if (!found.ok) return found
+  const { journey, store } = found
+  const prepared = prepareGate(journey, asked, now)
+  if (!prepared.ok) return prepared
+  const { gate, before, raw, at, blockedSteps, blockedRefs } = prepared
+  const { id } = gate
   /* What else a stored gate carries — a newer writer's field — stays on it. */
   const extra = at >= 0 ? Object.fromEntries(Object.entries(raw[at]!).filter(([key]) => !GATE_KEYS.includes(key))) : {}
   const kept = stored({ ...gate, ...extra })
@@ -1297,6 +1312,21 @@ interface PhaseSaid {
 /** How long one sentence of `exists` or `open` may be. The longest this app ships is under a thousand characters. */
 const MAX_ITEM = 4_000
 
+/** A list of strings, trimmed, the empty ones dropped — or why it is not one. */
+const proseStrings = (value: unknown, name: string, max: number): string[] | string => {
+  if (value === null) return []
+  if (!Array.isArray(value)) return `\`${name}\` is a list of strings; pass [] to clear it.`
+  if (value.length > MAX_LIST) return `\`${name}\` holds ${MAX_LIST} entries at most; this is ${value.length}.`
+  const out: string[] = []
+  for (const one of value) {
+    if (typeof one !== 'string') return `\`${name}\` is a list of strings, and one entry of this is not a string.`
+    const text = one.trim()
+    if (text.length > max) return `An entry of \`${name}\` runs to ${max} characters at most; one of these is ${text.length}.`
+    if (text) out.push(text)
+  }
+  return out
+}
+
 /**
  * What a caller said about a journey's prose, out of a bag of arguments — or
  * the sentence that refuses it.
@@ -1327,24 +1357,9 @@ function proseSaid(bag: Record<string, unknown>): { ok: true; said: ProseSaid } 
     said[key] = text
   }
 
-  /** A list of strings, trimmed, the empty ones dropped — or why it is not one. */
-  const strings = (value: unknown, name: string, max: number): string[] | string => {
-    if (value === null) return []
-    if (!Array.isArray(value)) return `\`${name}\` is a list of strings; pass [] to clear it.`
-    if (value.length > MAX_LIST) return `\`${name}\` holds ${MAX_LIST} entries at most; this is ${value.length}.`
-    const out: string[] = []
-    for (const one of value) {
-      if (typeof one !== 'string') return `\`${name}\` is a list of strings, and one entry of this is not a string.`
-      const text = one.trim()
-      if (text.length > max) return `An entry of \`${name}\` runs to ${max} characters at most; one of these is ${text.length}.`
-      if (text) out.push(text)
-    }
-    return out
-  }
-
   for (const key of LISTS) {
     if (!has(key)) continue
-    const out = strings(bag[key], key, MAX_ITEM)
+    const out = proseStrings(bag[key], key, MAX_ITEM)
     if (typeof out === 'string') return no(out)
     said[key] = out
   }
@@ -1362,7 +1377,7 @@ function proseSaid(bag: Record<string, unknown>): { ok: true; said: ProseSaid } 
       }
       const name = heading.trim()
       if (name.length > MAX_TITLE) return no(`A heading runs to ${MAX_TITLE} characters at most; one of these is ${name.length}.`)
-      const listed = strings(refs === undefined ? [] : refs, `refs\` of “${name.slice(0, 60)}”, in \`headings`, MAX_REF)
+      const listed = proseStrings(refs === undefined ? [] : refs, `refs\` of “${name.slice(0, 60)}”, in \`headings`, MAX_REF)
       if (typeof listed === 'string') return no(listed)
       out.push({ heading: name, refs: listed })
     }
@@ -1392,6 +1407,50 @@ function proseSaid(bag: Record<string, unknown>): { ok: true; said: ProseSaid } 
   }
   if (said.title === '') return no('A journey has to be called something: `title` can be changed and cannot be cleared.')
   return { ok: true, said }
+}
+
+function applyProse(project: string | null, journey: Journey, said: ProseSaid) {
+  const refused = (error: string, status?: number) => ({ ok: false as const, error, status })
+  const next: Journey = { ...journey }
+  const removed: string[] = []
+  for (const key of PROSE) if (said[key] !== undefined) next[key] = said[key]
+  /* The kind its steps are made as, and what every step keeps to (#75): "" takes either off. A kind is one the table has. */
+  if (next.kind === '') delete next.kind
+  if (next.keeps === '') delete next.keeps
+  const unkind = said.kind ? kindRefused(project, said.kind) : null
+  if (unkind) return refused(unkind.replace('The step was not written.', 'Nothing was written.'))
+  for (const key of LISTS) if (said[key] !== undefined) next[key] = said[key]
+  if (said.headings !== undefined) {
+    const had = [...(journey.headings ?? [])]
+    const kept = said.headings.map((one) => {
+      const at = had.findIndex((was) => (was.heading ?? '').trim() === one.heading)
+      const [was] = at < 0 ? [] : had.splice(at, 1)
+      return { ...was, heading: one.heading, refs: one.refs }
+    })
+    removed.push(...had.map((was) => (was.heading ?? '').trim() || 'an unnamed heading'))
+    if (kept.length) next.headings = kept
+    else delete next.headings
+  }
+  if (said.phases !== undefined) {
+    const had = phasesOf(journey)
+    const made = phasesMade(said.phases, had)
+    if (!made.ok) return refused(`${made.error} Nothing was written.`)
+    const gone = had.filter((was) => !made.phases.some((one) => one.id === was.id))
+    const stranded = gone.flatMap((was) => {
+      const steps = journey.steps.flatMap((step, i) => (step.phase === was.id ? [`${i + 1} (${nodeId(step, i + 1)})`] : []))
+      return steps.length ? [`${was.id} “${was.title}”, which ${steps.length === 1 ? 'step' : 'steps'} ${andSaid(steps)} ${steps.length === 1 ? 'is' : 'are'} in`] : []
+    })
+    if (stranded.length) {
+      return refused(
+        `\`phases\` would remove ${andSaid(stranded)}. A step is never left naming a phase the journey does not have: put those steps in `
+          + 'another phase, or clear theirs, with `phase` on `set_step` ("" clears it), or keep the phase’s `id` in the list to rename it. Nothing was written.',
+        409,
+      )
+    }
+    if (made.phases.length) next.phases = made.phases
+    else delete next.phases
+  }
+  return { ok: true as const, next, removed }
 }
 
 /**
@@ -1479,46 +1538,9 @@ function setProse(
     }
   }
 
-  const next: Journey = { ...journey }
-  const removed: string[] = []
-  for (const key of PROSE) if (said[key] !== undefined) next[key] = said[key]
-  /* The kind its steps are made as, and what every step keeps to (#75): "" takes either off. A kind is one the table has. */
-  if (next.kind === '') delete next.kind
-  if (next.keeps === '') delete next.keeps
-  const unkind = said.kind ? kindRefused(project, said.kind) : null
-  if (unkind) return refused(unkind.replace('The step was not written.', 'Nothing was written.'))
-  for (const key of LISTS) if (said[key] !== undefined) next[key] = said[key]
-  if (said.headings !== undefined) {
-    const had = [...(journey.headings ?? [])]
-    const kept = said.headings.map((one) => {
-      const at = had.findIndex((was) => (was.heading ?? '').trim() === one.heading)
-      const [was] = at < 0 ? [] : had.splice(at, 1)
-      return { ...was, heading: one.heading, refs: one.refs }
-    })
-    removed.push(...had.map((was) => (was.heading ?? '').trim() || 'an unnamed heading'))
-    if (kept.length) next.headings = kept
-    else delete next.headings
-  }
-  if (said.phases !== undefined) {
-    const had = phasesOf(journey)
-    const made = phasesMade(said.phases, had)
-    if (!made.ok) return refused(`${made.error} Nothing was written.`)
-    const gone = had.filter((was) => !made.phases.some((one) => one.id === was.id))
-    const stranded = gone.flatMap((was) => {
-      const steps = journey.steps.flatMap((step, i) => (step.phase === was.id ? [`${i + 1} (${nodeId(step, i + 1)})`] : []))
-      return steps.length ? [`${was.id} “${was.title}”, which ${steps.length === 1 ? 'step' : 'steps'} ${andSaid(steps)} ${steps.length === 1 ? 'is' : 'are'} in`] : []
-    })
-    if (stranded.length) {
-      return refused(
-        `\`phases\` would remove ${andSaid(stranded)}. A step is never left naming a phase the journey does not have: put those steps in `
-          + 'another phase, or clear theirs, with `phase` on `set_step` ("" clears it), or keep the phase’s `id` in the list to rename it. Nothing was written.',
-        409,
-      )
-    }
-    if (made.phases.length) next.phases = made.phases
-    else delete next.phases
-  }
-
+  const edit = applyProse(project, journey, said)
+  if (!edit.ok) return refused(edit.error, edit.status)
+  const { next, removed } = edit
   const named = PROSE_FIELDS.filter((key) => said[key] !== undefined)
   const changed = named.filter((key) => JSON.stringify(next[key] ?? null) !== JSON.stringify(journey[key] ?? null))
   const same = named.filter((key) => !changed.includes(key))
