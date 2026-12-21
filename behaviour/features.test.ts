@@ -1,3 +1,4 @@
+import { canvasSteps } from './steps-canvas.tsx'
 import { describe, test } from 'bun:test'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -25,7 +26,7 @@ const uncovered = JSON.parse(readFileSync(join(import.meta.dir, 'uncovered.json'
 
 runFeatures({
   features,
-  steps: [...givenSteps, ...readingSteps, ...writingSteps, ...doneWhenSteps, ...kindsSteps, ...agentWriteSteps, ...agentLifeSteps, ...agentReadSteps],
+  steps: [...canvasSteps, ...givenSteps, ...readingSteps, ...writingSteps, ...doneWhenSteps, ...kindsSteps, ...agentWriteSteps, ...agentLifeSteps, ...agentReadSteps],
   world: async () => new JourneysWorld().start(),
   runner: { describe, test },
   useCases: { known, uncovered },

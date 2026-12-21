@@ -33,6 +33,11 @@ export const AGENT_TOKEN = 'agent-conversation-token-0000000000000000001'
 export const AGENT = { module: 'kehikot.claude', name: 'Claude' }
 
 export class JourneysWorld implements GherkinWorld {
+  live: import('../src/kinds.ts').Live | null = null
+  viewer: string[] = []
+  edits: string[] = []
+  calls: unknown[][] = []
+  sections: (import('../src/section.ts').Shown | null)[] = []
   readonly dir: string
   readonly host: FakeKehikot
   private restore: (() => void) | null = null
