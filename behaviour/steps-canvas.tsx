@@ -59,11 +59,31 @@ async function own(w: JourneysWorld, name: CallerToolName, args: Record<string, 
   }
 }
 
+function firstCard(w: JourneysWorld) {
+  const journey = w.journey()
+  return renderToStaticMarkup(
+    <ReadingProvider value={{ live: w.live, journey }}>
+      <Card refName={journey.steps[0]!.refs[0]!} />
+    </ReadingProvider>,
+  )
+}
+
 export const canvasSteps = defineSteps<JourneysWorld>(define => {
+  define('the tracker reports an open change without a review status', w => {
+    w.live = reading([row(w.journey().steps[0]!.refs[0]!, { state: 'open' })])
+  })
+  define('the tracker reports an open change with review status {string}', (w, review) => {
+    if (review !== 'required' && review !== 'approved' && review !== 'changes-requested') throw Error('Unknown review status')
+    w.live = reading([row(w.journey().steps[0]!.refs[0]!, { state: 'open', review })])
+  })
+  define('the change card shows {string} because {string}', (w, stage, explanation) => {
+    const html = firstCard(w)
+    expect(html).toContain(`title="${explanation}">${stage}</span>`)
+  })
   define('the tracker reports the first issue closed', w => {
     const ref = w.journey().steps[0]!.refs[0]!
     w.live = reading([row(ref, { state: 'closed', title: 'Card payment', url })])
-    const html = renderToStaticMarkup(<ReadingProvider value={{ live: w.live, journey: w.journey() }}><Card refName={ref} /></ReadingProvider>)
+    const html = firstCard(w)
     expect(html).toContain('Card payment')
     expect(html.toLowerCase()).toContain('closed')
     expect(html).toContain(url)
