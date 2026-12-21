@@ -125,6 +125,9 @@ export const canvasSteps = defineSteps<JourneysWorld>(define => {
     const html = renderToStaticMarkup(<ReadingProvider value={{ live: w.live, marks, journey: w.journey() }}><Card refName="gh#2" /></ReadingProvider>)
     expect(html).toContain('duplicate of ' + target)
   })
+})
+
+export const conversationSteps = defineSteps<JourneysWorld>(define => {
   define('the step conversation links and unlinks a change, notes progress, ticks Paid and creates a follow-up', async w => {
     const edits: [CallerToolName, Record<string, unknown>][] = [
       ['link_ref', { ref: 'gh#9' }], ['unlink_ref', { ref: 'gh#9' }], ['add_note', { text: 'Checked' }],
