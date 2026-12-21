@@ -135,14 +135,13 @@ export function railOf(live: Live | null, ref: string, around: Around = {}): Rai
       }
     }
     if (seen.draft) return { now: 2, word: 'In progress', why: 'The change is open and marked a draft.' }
-    /* `required` is not a review — it is the tracker saying one is still owed,
-       which every GitLab merge request under an approval rule says from the
-       moment it opens. Only a verdict somebody gave moves the rail. */
+    /* A requirement or a missing status tells us nothing about earlier reviews. */
     if (seen.review === 'approved') return { now: 3, word: 'In review', why: 'The tracker says it is approved.' }
     if (seen.review === 'changes-requested') {
       return { now: 3, word: 'In review', why: 'A reviewer has asked for changes.' }
     }
-    return { now: 4, word: 'PR open', why: 'The change is open and nobody has reviewed it yet.' }
+    const why = seen.review === 'required' ? 'The change is open. The tracker says a review is required.' : 'The change is open.'
+    return { now: 4, word: 'PR open', why }
   }
   if (seen.state === 'closed') return railOfVerdict(verdict)
   const under = carriedBy(live, ref)
