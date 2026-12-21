@@ -168,12 +168,24 @@ export function briefOf(journey: BriefJourney, index: number, kinds: readonly Wo
     ...(waiting.length ? [{ says: 'Waiting for it:', lines: quoted(waiting), name: 'some of what waits for it', room: 700 }] : []),
     ...(refLines.length ? [{ says: 'Its references, to be read in their tracker (nothing is copied from there):', lines: quoted(refLines), name: 'some of its references', room: 700 }] : []),
   ]
+  const title = oneLine(`Step ${node.position}: ${oneLine(step.title, READ_MOST)}`, LIMITS.TITLE)
+  const longTitle = oneLine(step.title, READ_MOST).length > 400
+  return fitBrief(title, longTitle, body, head, how, own, around)
+}
+
+function fitBrief(
+  title: string,
+  longTitle: boolean,
+  body: string,
+  head: string,
+  how: Section[],
+  own: Section,
+  around: Section[],
+): Brief {
   const foot = 'The plan is kept by the Journeys module. Its get_journey tool has the whole of it, and patch_step ticks an outcome when the person asks for that.'
 
   const most = AGENT_TASK_CALL_BRIEF_MAX
   const put = (parts: readonly string[]) => plainWords(parts.join('\n\n')).trim()
-  const title = oneLine(`Step ${node.position}: ${oneLine(step.title, READ_MOST)}`, LIMITS.TITLE)
-  const longTitle = oneLine(step.title, READ_MOST).length > 400
   const whole = put([head, ...how.map(textOf), textOf(own), ...around.map(textOf), foot])
   if (whole.length <= most && body.length <= READ_MOST && !longTitle) return { title, brief: whole, cut: [] }
 

@@ -760,44 +760,7 @@ function Adding({
             prepare its next steps
           </Button>
         )}
-        {/*
-          A part somebody added in the host's picker has no step until one is
-          written for it. One quiet control, here where a step is added and
-          nowhere else: a press for one such part, a list for several. It
-          opens the same editor, and Save files the step under that part
-          instead of asking the host for a new one.
-        */}
-        {!open && free.length === 1 && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="container"
-            data-step-for={free[0]!.id}
-            className="text-muted-foreground"
-            title={`“${free[0]!.name}” is a part of this epic with no step. Writes its step.`}
-            onClick={() => setAdding(true, free[0]!.id)}
-          >
-            a step for “{free[0]!.name}”
-          </Button>
-        )}
-        {!open && free.length > 1 && (
-          <select
-            data-step-for=""
-            aria-label="Write the step of a part that has none"
-            className="h-7 max-w-full rounded-md border bg-transparent px-1.5 text-[0.8rem] text-muted-foreground"
-            value=""
-            onChange={(event) => {
-              if (event.target.value) setAdding(true, event.target.value)
-            }}
-          >
-            <option value="">a step for a part that has none…</option>
-            {free.map((one) => (
-              <option key={one.id} value={one.id}>
-                {one.name}
-              </option>
-            ))}
-          </select>
-        )}
+        {!open && <FreePartPicker free={free} />}
         {open && part && <span className="text-[0.8rem] text-muted-foreground">the step of “{part.name}”</span>}
       </span>
       {!draft.open && draft.closed && (
@@ -816,5 +779,50 @@ function Adding({
         />
       )}
     </section>
+  )
+}
+
+function FreePartPicker({ free }: { free: readonly { id: string; name: string }[] }) {
+  return (
+    <>
+      {/*
+        A part somebody added in the host's picker has no step until one is
+        written for it. One quiet control, here where a step is added and
+        nowhere else: a press for one such part, a list for several. It
+        opens the same editor, and Save files the step under that part
+        instead of asking the host for a new one.
+      */}
+      {free.length === 1 && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="container"
+          data-step-for={free[0]!.id}
+          className="text-muted-foreground"
+          title={`“${free[0]!.name}” is a part of this epic with no step. Writes its step.`}
+          onClick={() => setAdding(true, free[0]!.id)}
+        >
+          a step for “{free[0]!.name}”
+        </Button>
+      )}
+      {free.length > 1 && (
+        <select
+          data-step-for=""
+          aria-label="Write the step of a part that has none"
+          className="h-7 max-w-full rounded-md border bg-transparent px-1.5 text-[0.8rem] text-muted-foreground"
+          value=""
+          onChange={(event) => {
+            if (event.target.value) setAdding(true, event.target.value)
+          }}
+        >
+          <option value="">a step for a part that has none…</option>
+          {free.map((one) => (
+            <option key={one.id} value={one.id}>
+              {one.name}
+            </option>
+          ))}
+        </select>
+      )}
+    </>
   )
 }

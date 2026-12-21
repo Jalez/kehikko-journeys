@@ -85,32 +85,8 @@ export function LifeActions({ step, index, onDone }: { step: Step; index: number
   const small = 'h-6 px-2 text-xs'
 
   if (mode === 'close' || mode === 'drop') {
-    const verb = mode === 'close' ? 'Close' : 'Drop'
     return (
-      <form
-        data-life-form={mode}
-        className="mt-1.5 flex flex-wrap items-center gap-1.5 @min-[26rem]/container:ml-[2.1rem]"
-        onSubmit={(event) => {
-          event.preventDefault()
-          void (mode === 'close' ? closeWithLine(index, line) : dropWithLine(index, line)).then(done)
-        }}
-      >
-        <Input
-          value={line}
-          maxLength={LINE_MOST}
-          aria-label={mode === 'close' ? `Why step ${index + 1} is done, in a line` : `Why step ${index + 1} is dropped, in a line`}
-          placeholder={mode === 'close' ? 'merged in !81 · not needed after all' : 'why it is not wanted'}
-          className="h-7 min-w-0 flex-[1_1_12rem] text-sm"
-          onChange={(event) => setLine(event.target.value)}
-        />
-        <Button type="submit" variant="outline" size="container" className={small} disabled={!line.trim()}>
-          {verb}
-        </Button>
-        <Button type="button" variant="ghost" size="container" className={small} onClick={() => setMode('menu')}>
-          cancel
-        </Button>
-        {mode === 'drop' && <span className="w-full text-xs text-muted-foreground">It goes from the journey, and its conversation is stopped and told why.</span>}
-      </form>
+      <ReasonForm mode={mode} index={index} line={line} setLine={setLine} done={done} cancel={() => setMode('menu')} />
     )
   }
 
@@ -207,5 +183,43 @@ export function Changes({ journey }: { journey: JourneyView }) {
         </li>
       ))}
     </ul>
+  )
+}
+
+function ReasonForm({ mode, index, line, setLine, done, cancel }: {
+  mode: 'close' | 'drop'
+  index: number
+  line: string
+  setLine: (value: string) => void
+  done: (kept: boolean) => void
+  cancel: () => void
+}) {
+  const small = 'h-6 px-2 text-xs'
+  const verb = mode === 'close' ? 'Close' : 'Drop'
+  return (
+    <form
+      data-life-form={mode}
+      className="mt-1.5 flex flex-wrap items-center gap-1.5 @min-[26rem]/container:ml-[2.1rem]"
+      onSubmit={(event) => {
+        event.preventDefault()
+        void (mode === 'close' ? closeWithLine(index, line) : dropWithLine(index, line)).then(done)
+      }}
+    >
+      <Input
+        value={line}
+        maxLength={LINE_MOST}
+        aria-label={mode === 'close' ? `Why step ${index + 1} is done, in a line` : `Why step ${index + 1} is dropped, in a line`}
+        placeholder={mode === 'close' ? 'merged in !81 · not needed after all' : 'why it is not wanted'}
+        className="h-7 min-w-0 flex-[1_1_12rem] text-sm"
+        onChange={(event) => setLine(event.target.value)}
+      />
+      <Button type="submit" variant="outline" size="container" className={small} disabled={!line.trim()}>
+        {verb}
+      </Button>
+      <Button type="button" variant="ghost" size="container" className={small} onClick={cancel}>
+        cancel
+      </Button>
+      {mode === 'drop' && <span className="w-full text-xs text-muted-foreground">It goes from the journey, and its conversation is stopped and told why.</span>}
+    </form>
   )
 }
