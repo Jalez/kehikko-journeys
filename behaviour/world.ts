@@ -42,6 +42,7 @@ export class JourneysWorld implements GherkinWorld {
   readonly host: FakeKehikot
   private restore: (() => void) | null = null
   /** What the agent was told by the door last. */
+  readonly skills = new Map<string, string>()
   told: { text: string; failed: boolean } | null = null
   /** The journey the page has open, its key (`''` for Root), as the page last read it, or why it could not. */
   open: { key: string; journey: JourneyView | null; error: string } | null = null
